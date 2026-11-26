@@ -192,6 +192,8 @@ github.com/goliatone/go-cache v0.3.1 h1:I3AijvmWPWCcwe60iDPYgg3BnaE3N+EaefJigs4z
 github.com/goliatone/go-cache v0.3.1/go.mod h1:/Sjv3+lO0mwZ1oDxUhjKbTyz2n3I5ZJHcTFq5yGV0c0=
 github.com/goliatone/go-cms v0.60.8 h1:6B414phio1gb3LgK1sWTtHr1uJzLV6Dyhmq7bZEWDqk=
 github.com/goliatone/go-cms v0.60.8/go.mod h1:54t/fmZeqO4TmUcJHjv9DJpHGVlCAyn6xdU76NLNskQ=
+github.com/goliatone/go-cms v0.60.9 h1:Pk59l0KsOeef0dOq5M8r7I6HMgOTA6prMMXA2T2xeb4=
+github.com/goliatone/go-cms v0.60.9/go.mod h1:Q8x1qGj6l6wRoXiJnS1IeQK31xtpOtr+gm8uiChtgN4=
 github.com/goliatone/go-command v0.27.1 h1:AHVfzZ1LbmPBD8ZG8wf5VaAi9N0Zx9dOwoLpPJ1S3rk=
 github.com/goliatone/go-command v0.27.1/go.mod h1:1WDiYzrubIDklIEvRXlwZhUn2rLyIdswxe4zS+RgHEg=
 github.com/goliatone/go-composite-fs v0.3.0 h1:dM/iD097b7FWyMVduGpS9HK3Swig7FVNUWfIUs/hp7o=

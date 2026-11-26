@@ -11,7 +11,7 @@ require (
 	github.com/goliatone/go-auth v0.45.7
 	github.com/goliatone/go-auth/adapters/featuregate v0.45.7
 	github.com/goliatone/go-cache v0.3.1
-	github.com/goliatone/go-cms v0.60.8
+	github.com/goliatone/go-cms v0.60.9
 	github.com/goliatone/go-command v0.27.1
 	github.com/goliatone/go-dashboard v0.15.9
 	github.com/goliatone/go-errors v0.12.0

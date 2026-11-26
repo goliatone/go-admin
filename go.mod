@@ -12,10 +12,10 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/goliatone/go-auth v0.45.7
 	github.com/goliatone/go-auth/adapters/featuregate v0.45.7
-	github.com/goliatone/go-cms v0.60.8
+	github.com/goliatone/go-cms v0.60.9
 	github.com/goliatone/go-command v0.27.1
-	github.com/goliatone/go-crud v0.27.2
-	github.com/goliatone/go-crud/gql v0.27.2
+	github.com/goliatone/go-crud v0.27.3
+	github.com/goliatone/go-crud/gql v0.27.3
 	github.com/goliatone/go-dashboard v0.15.9
 	github.com/goliatone/go-errors v0.12.0
 	github.com/goliatone/go-featuregate v0.6.3
@@ -114,7 +114,7 @@ require (
 	github.com/goliatone/go-config v0.15.1 // indirect
 	github.com/goliatone/go-print v0.4.1 // indirect
 	github.com/goliatone/go-repository-cache v0.7.3 // indirect
-	github.com/goliatone/go-services v0.12.0
+	github.com/goliatone/go-services v0.15.2
 	github.com/goliatone/go-slug v0.1.0 // indirect
 	github.com/goodsign/monday v1.0.2 // indirect
 	github.com/google/cel-go v0.30.0 // indirect
