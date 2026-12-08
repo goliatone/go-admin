@@ -300,7 +300,9 @@ func NormalizeDashboardTemplateData(data any) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("serialize dashboard template context: %w", err)
 	}
-	templateview.NormalizeContextNumbers(serialized)
+	if withNumbers, ok := templateview.NormalizeContextNumbers(serialized).(map[string]any); ok {
+		return withNumbers, nil
+	}
 	return serialized, nil
 }
 

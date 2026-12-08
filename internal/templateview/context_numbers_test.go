@@ -1,6 +1,11 @@
 package templateview
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+
+	router "github.com/goliatone/go-router"
+)
 
 func TestNormalizeContextNumbersConvertsWholeFloatToInt64(t *testing.T) {
 	input := map[string]any{
@@ -58,4 +63,76 @@ func TestNormalizeContextNumbersConvertsWholeFloatToInt64(t *testing.T) {
 	if _, widgetOK := widgets[0]["span"].(int64); !widgetOK {
 		t.Fatalf("expected widgets[0].span int64, got %T", widgets[0]["span"])
 	}
+}
+
+func TestNormalizeContextNumbersLeavesInputUntouched(t *testing.T) {
+	build := func() map[string]any {
+		return map[string]any{
+			"span":   6.0,
+			"ratio":  2.5,
+			"labels": map[string]string{"created": "Created"},
+			"nested": map[string]any{
+				"pending": 1.0,
+				"name":    "queue",
+			},
+			"items":   []any{2.0, 2.5, "three"},
+			"classes": []string{"nav-item"},
+			"areas": []map[string]any{
+				{"widgets": []map[string]any{{"span": 12.0, "code": "stats"}}},
+			},
+			"static": map[string]any{"code": "static", "ratio": 0.5},
+			"view":   router.ViewContext{"count": 3.0},
+		}
+	}
+	want := map[string]any{
+		"span":   int64(6),
+		"ratio":  2.5,
+		"labels": map[string]string{"created": "Created"},
+		"nested": map[string]any{
+			"pending": int64(1),
+			"name":    "queue",
+		},
+		"items":   []any{int64(2), 2.5, "three"},
+		"classes": []string{"nav-item"},
+		"areas": []map[string]any{
+			{"widgets": []map[string]any{{"span": int64(12), "code": "stats"}}},
+		},
+		"static": map[string]any{"code": "static", "ratio": 0.5},
+		"view":   router.ViewContext{"count": int64(3)},
+	}
+	input := build()
+
+	outAny := NormalizeContextNumbers(input)
+	if !reflect.DeepEqual(input, build()) {
+		t.Fatalf("expected input to remain untouched, got %#v", input)
+	}
+	if !reflect.DeepEqual(outAny, want) {
+		t.Fatalf("expected normalized output %#v, got %#v", want, outAny)
+	}
+	out, ok := outAny.(map[string]any)
+	if !ok {
+		t.Fatalf("expected map output, got %T", outAny)
+	}
+
+	// Branches without whole-number floats are reused rather than copied.
+	for _, key := range []string{"labels", "classes", "static"} {
+		if !sameContainer(input[key], out[key]) {
+			t.Fatalf("expected unchanged %q to be shared with the input", key)
+		}
+	}
+	for _, key := range []string{"nested", "items", "areas", "view"} {
+		if sameContainer(input[key], out[key]) {
+			t.Fatalf("expected normalized %q to be a copy of the input", key)
+		}
+	}
+
+	unchanged := map[string]any{"title": "Admin", "labels": map[string]string{"created": "Created"}}
+	if !sameContainer(unchanged, NormalizeContextNumbers(unchanged)) {
+		t.Fatalf("expected input without whole-number floats to be returned as-is")
+	}
+}
+
+func sameContainer(a, b any) bool {
+	av, bv := reflect.ValueOf(a), reflect.ValueOf(b)
+	return av.Kind() == bv.Kind() && av.UnsafePointer() == bv.UnsafePointer()
 }
