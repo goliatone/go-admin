@@ -1,14 +1,23 @@
 # Changelog
 
-# [0.146.0](https://github.com/goliatone/go-admin/compare/v0.145.1...v0.146.0) - (2026-11-14)
+# [0.146.1](https://github.com/goliatone/go-admin/compare/v0.146.0...v0.146.1) - (2026-12-09)
+
+## <!-- 1 -->🐛 Bug Fixes
+
+- **templateview:** Preserve shared context during concurrent renders ([b988770](https://github.com/goliatone/go-admin/commit/b9887704313a490b7665f8ea8ad291775565b1fd))  - (goliatone)
+
+## <!-- 7 -->⚙️ Miscellaneous Tasks
+
+- Update deps ([0741341](https://github.com/goliatone/go-admin/commit/074134196af1934e49defdb1023bd6bc3f8fa67f))  - (goliatone)
+
+# [0.146.0](https://github.com/goliatone/go-admin/compare/v0.145.1...v0.146.0) - (2026-11-15)
 
 
-## Migration Notes
+Release v0.146.0
 
-- Quickstart Fiber v2 and v3 servers now expose optional managed hosting, startup initialization and bounded ingress capabilities. Middleware and terminal fallbacks finalize through adapter-owned registration before startup validation.
-- Keep native `WrappedRouter` access separate from managed hosting. Configure policy and register routes before startup. Applications must close and join owned WebSocket/SSE work through managed shutdown callbacks.
-- `RPCTransportConfig.ErrorObserver` optionally receives privileged RPC stage diagnostics. Callbacks must not write responses, retain pooled contexts or expose private causes publicly; nil preserves existing behavior.
-- Fiber v2 remains the default. Select v3 explicitly with its native options and views. Bounded ingress remains opt-in; full route-aware unknown-method handling is still a separate delivery.
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.146.0 ([c15bf5d](https://github.com/goliatone/go-admin/commit/c15bf5d5659a0fa9fbebf353bdfb95aa1706e6f9))  - (goliatone)
 
 ## <!-- 16 -->➕ Add
 
