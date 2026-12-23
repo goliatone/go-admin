@@ -145,6 +145,37 @@ func TestShutdownWaitsForSocketCleanupAndPreservesErrors(t *testing.T) {
 	}
 }
 
+func TestShutdownBeforeServeClosesLifetime(t *testing.T) {
+	server := New(router.NewFiberV3Adapter())
+	for range 2 {
+		if err := server.Shutdown(t.Context()); err != nil {
+			t.Fatalf("shutdown before Serve: %v", err)
+		}
+	}
+	if err := server.Serve("invalid address"); !errors.Is(err, router.ErrHostingMode) {
+		t.Fatalf("Serve after shutdown = %v, want ErrHostingMode", err)
+	}
+}
+
+func TestShutdownBeforeServePreservesOtherFailures(t *testing.T) {
+	server, native := newShutdownTestServer()
+	native.err = errors.Join(router.ErrHostingMode, context.DeadlineExceeded)
+	if err := server.Shutdown(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown lost the deadline error: %v", err)
+	}
+}
+
+func TestShutdownPreservesHostingErrorOnceServeBegins(t *testing.T) {
+	server, native := newShutdownTestServer()
+	native.err = router.ErrHostingMode
+	if err := server.Serve("invalid address"); err == nil {
+		t.Fatal("expected listen failure")
+	}
+	if err := server.Shutdown(t.Context()); !errors.Is(err, router.ErrHostingMode) {
+		t.Fatalf("shutdown after Serve = %v, want ErrHostingMode", err)
+	}
+}
+
 func TestShutdownWithoutWorkersIsRepeatable(t *testing.T) {
 	server, native := newShutdownTestServer()
 	for range 3 {

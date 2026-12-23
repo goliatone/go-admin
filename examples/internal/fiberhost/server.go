@@ -20,6 +20,7 @@ type Server struct {
 	router.Server[*fiber.App]
 	routes       *ownedRouter
 	mu           sync.Mutex
+	serveStarted bool
 	stopping     bool
 	sockets      map[ownedSocket]context.CancelFunc
 	drained      chan struct{}
@@ -42,6 +43,17 @@ func New(server router.Server[*fiber.App]) *Server {
 
 func (s *Server) Router() router.Router[*fiber.App] { return s.routes }
 
+func (s *Server) Serve(address string) error {
+	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		return router.ErrHostingMode
+	}
+	s.serveStarted = true
+	s.mu.Unlock()
+	return s.Server.Serve(address)
+}
+
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	if !s.stopping {
@@ -51,6 +63,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			close(s.drained)
 		}
 	}
+	serveStarted := s.serveStarted
 	drained := s.drained
 	sockets := make(map[ownedSocket]context.CancelFunc, len(s.sockets))
 	maps.Copy(sockets, s.sockets)
@@ -69,7 +82,15 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		errs = append(errs, ctx.Err())
 	}
-	return errors.Join(append(errs, s.shutdownHost(ctx))...)
+	// Always forward shutdown, including for a directly hosted Fiber app.
+	// Before Serve, the router reports an absent listener as ErrHostingMode.
+	// Once Serve has begun, that same error can mean startup is still in
+	// progress and the caller must know shutdown was not acknowledged.
+	hostErr := s.shutdownHost(ctx)
+	if !serveStarted && hostErr == router.ErrHostingMode { //nolint:errorlint // Only the exact sentinel is benign. Preserve joined errors.
+		hostErr = ctx.Err()
+	}
+	return errors.Join(append(errs, hostErr)...)
 }
 
 func (s *Server) shutdownHost(ctx context.Context) error {
