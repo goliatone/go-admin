@@ -869,12 +869,31 @@ type matrixCell struct {
 	NotRequired  bool              `json:"not_required"`
 	Fallback     bool              `json:"fallback"`
 	BlockerCodes []string          `json:"blocker_codes"`
-	Variant      map[string]any    `json:"variant,omitempty"`
+	Variant      *matrixVariant    `json:"variant,omitempty"`
 	Assignment   *matrixAssignment `json:"assignment,omitempty"`
 	QuickActions struct {
 		Open   matrixOpenAction   `json:"open"`
 		Create matrixCreateAction `json:"create"`
 	} `json:"quick_actions"`
+}
+
+// Keep the matrix projection aligned with cloneFamilyVariantPayload. The
+// service record also contains internal metadata and omits empty wire fields.
+type matrixVariant struct {
+	ID                   string            `json:"id"`
+	FamilyID             string            `json:"family_id"`
+	TenantID             string            `json:"tenant_id"`
+	OrgID                string            `json:"org_id"`
+	Locale               string            `json:"locale"`
+	Status               string            `json:"status"`
+	IsSource             bool              `json:"is_source"`
+	SourceHashAtLastSync string            `json:"source_hash_at_last_sync"`
+	Fields               map[string]string `json:"fields"`
+	RowVersion           int64             `json:"row_version"`
+	SourceRecordID       string            `json:"source_record_id"`
+	CreatedAt            time.Time         `json:"created_at"`
+	UpdatedAt            time.Time         `json:"updated_at"`
+	PublishedAt          *time.Time        `json:"published_at"`
 }
 
 type matrixAssignment struct {
@@ -931,7 +950,22 @@ func translationMatrixCellPayload(family translationservices.FamilyRecord, local
 		BlockerCodes: translationMatrixBlockerCodes(blockers),
 	}
 	if hasVariant {
-		payload.Variant = cloneFamilyVariantPayload(variant)
+		payload.Variant = &matrixVariant{
+			ID:                   variant.ID,
+			FamilyID:             variant.FamilyID,
+			TenantID:             variant.TenantID,
+			OrgID:                variant.OrgID,
+			Locale:               variant.Locale,
+			Status:               variant.Status,
+			IsSource:             variant.IsSource,
+			SourceHashAtLastSync: variant.SourceHashAtLastSync,
+			Fields:               cloneStringMap(variant.Fields),
+			RowVersion:           translationEditorVariantVersion(variant),
+			SourceRecordID:       variant.SourceRecordID,
+			CreatedAt:            variant.CreatedAt,
+			UpdatedAt:            variant.UpdatedAt,
+			PublishedAt:          variant.PublishedAt,
+		}
 	}
 	if hasAssignment {
 		payload.Assignment = &matrixAssignment{
@@ -1190,7 +1224,8 @@ func newMatrixCreateAction(adm *Admin, channel string, createActionState map[str
 		Endpoint:    resolveURLWith(adm.URLs(), group, route, nil, nil),
 	}
 	action.Payload.Channel = strings.TrimSpace(channel)
-	action.Enabled, _ = createActionState["enabled"].(bool)
+	enabled, ok := createActionState["enabled"].(bool)
+	action.Enabled = ok && enabled
 	if !action.Enabled {
 		action.Reason = toString(createActionState["reason"])
 		action.ReasonCode = toString(createActionState["reason_code"])
