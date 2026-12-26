@@ -6,8 +6,8 @@ require (
 	github.com/gofiber/fiber/v2 v2.52.13
 	github.com/gofiber/fiber/v3 v3.6.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/goliatone/go-admin v0.146.1
-	github.com/goliatone/go-admin/quickstart v0.146.1
+	github.com/goliatone/go-admin v0.147.0
+	github.com/goliatone/go-admin/quickstart v0.147.0
 	github.com/goliatone/go-auth v0.46.0
 	github.com/goliatone/go-cms v0.61.0
 	github.com/goliatone/go-command v0.27.1

@@ -1,10 +1,39 @@
 # Changelog
 
+# [0.147.0](https://github.com/goliatone/go-admin/compare/v0.146.1...v0.147.0) - (2026-12-26)
+
+## <!-- 1 -->🐛 Bug Fixes
+
+- **examples:** Handle Fiber shutdown before serving without masking startup errors ([7f4a5a8](https://github.com/goliatone/go-admin/commit/7f4a5a80470eef8063018d6807b6e033d5c0399f))  - (goliatone)
+
+## <!-- 30 -->📝 Other
+
+- PR [#7](https://github.com/goliatone/go-admin/pull/7): go-services to v0.15.3 ([ee111cb](https://github.com/goliatone/go-admin/commit/ee111cb95fb0354b58807718742032856f930f3c))  - (goliatone)
+
+## <!-- 4 -->⚡ Performance
+
+- Encode matrix variants directly and check creation permissions ([b3768ec](https://github.com/goliatone/go-admin/commit/b3768ecc15ec9d609b24c9541c5b2a30b9992d07))  - (goliatone)
+- Reduce translation matrix and readiness allocations ([7e8994d](https://github.com/goliatone/go-admin/commit/7e8994dd4d0e39b244fa407c19f27187fcdea60a))  - (goliatone)
+
+## <!-- 7 -->⚙️ Miscellaneous Tasks
+
+- Align verified Bun and consumer module versions ([2018383](https://github.com/goliatone/go-admin/commit/2018383da3381fe90ddf442ef5998804b0498276))  - (goliatone)
+- **test:** Update Playwright for Chromium on Ubuntu 26.04 ([5929243](https://github.com/goliatone/go-admin/commit/5929243c4469e95996d6a4308ddc05f8e1452082))  - (goliatone)
+- **deps:** Refresh audited client dependencies within existing ranges ([3472020](https://github.com/goliatone/go-admin/commit/3472020d43f3545edf76db4f21b6f08c3edbe8d5))  - (goliatone)
+- **deps:** Upgrade go-services to v0.15.3 ([848d3f5](https://github.com/goliatone/go-admin/commit/848d3f5503fa188bba458cdc82d52c57f8fe4d89))  - (goliatone)
+
 # [0.146.1](https://github.com/goliatone/go-admin/compare/v0.146.0...v0.146.1) - (2026-12-09)
+
+
+New patch release: v0.146.1
 
 ## <!-- 1 -->🐛 Bug Fixes
 
 - **templateview:** Preserve shared context during concurrent renders ([b988770](https://github.com/goliatone/go-admin/commit/b9887704313a490b7665f8ea8ad291775565b1fd))  - (goliatone)
+
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.146.1 ([b53c017](https://github.com/goliatone/go-admin/commit/b53c01704ea44edd9536287fd369b1e4f6fe460a))  - (goliatone)
 
 ## <!-- 7 -->⚙️ Miscellaneous Tasks
 
