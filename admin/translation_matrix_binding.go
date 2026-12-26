@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"errors"
-	"sort"
 	"strings"
 	"time"
 
@@ -125,8 +124,9 @@ func (b *translationFamilyBinding) translationMatrixPayload(adminCtx AdminContex
 
 func translationMatrixDataPayload(items []translationservices.FamilyRecord, visibleLocales []string, localeOffset int, admin *Admin, ctx context.Context, channel string, createActionState map[string]any) map[string]any {
 	rows := make([]map[string]any, 0, len(items))
+	create := newMatrixCreateAction(admin, channel, createActionState)
 	for _, family := range items {
-		rows = append(rows, translationMatrixRowPayload(family, visibleLocales, admin, channel, createActionState))
+		rows = append(rows, translationMatrixRowPayload(family, visibleLocales, admin, channel, create))
 	}
 	return map[string]any{
 		"columns": translationMatrixColumnPayloads(items, visibleLocales, localeOffset),
@@ -804,11 +804,11 @@ func translationMatrixQuickActionTargets(adm *Admin) map[string]any {
 	}
 }
 
-func translationMatrixRowPayload(family translationservices.FamilyRecord, locales []string, adm *Admin, channel string, createActionState map[string]any) map[string]any {
+func translationMatrixRowPayload(family translationservices.FamilyRecord, locales []string, adm *Admin, channel string, create matrixCreateAction) map[string]any {
 	source := translationFamilySourceVariant(family)
-	cells := map[string]any{}
+	cells := make(map[string]*matrixCell, len(locales))
 	for _, locale := range locales {
-		cells[locale] = translationMatrixCellPayload(family, locale, adm, channel, createActionState)
+		cells[locale] = translationMatrixCellPayload(family, locale, adm, create)
 	}
 	rowLinks := translationMatrixRowLinks(adm, family, source, channel)
 	return map[string]any{
@@ -860,38 +860,92 @@ func translationMatrixRowLinks(adm *Admin, family translationservices.FamilyReco
 	return links
 }
 
-func translationMatrixCellPayload(family translationservices.FamilyRecord, locale string, adm *Admin, channel string, createActionState map[string]any) map[string]any {
+// Use fixed JSON fields for the high-volume part of a viewport. Only locale
+// names and variant data need dynamic keys.
+type matrixCell struct {
+	Locale       string            `json:"locale"`
+	State        string            `json:"state"`
+	Required     bool              `json:"required"`
+	NotRequired  bool              `json:"not_required"`
+	Fallback     bool              `json:"fallback"`
+	BlockerCodes []string          `json:"blocker_codes"`
+	Variant      map[string]any    `json:"variant,omitempty"`
+	Assignment   *matrixAssignment `json:"assignment,omitempty"`
+	QuickActions struct {
+		Open   matrixOpenAction   `json:"open"`
+		Create matrixCreateAction `json:"create"`
+	} `json:"quick_actions"`
+}
+
+type matrixAssignment struct {
+	ID         string     `json:"id"`
+	Status     string     `json:"status"`
+	AssigneeID string     `json:"assignee_id"`
+	ReviewerID string     `json:"reviewer_id"`
+	Priority   string     `json:"priority"`
+	DueDate    *time.Time `json:"due_date"`
+	WorkScope  string     `json:"work_scope"`
+}
+
+type matrixOpenAction struct {
+	Enabled     bool   `json:"enabled"`
+	Label       string `json:"label"`
+	Href        string `json:"href,omitempty"`
+	Route       string `json:"route,omitempty"`
+	ResolverKey string `json:"resolver_key,omitempty"`
+	Description string `json:"description,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	ReasonCode  string `json:"reason_code,omitempty"`
+}
+
+type matrixCreateAction struct {
+	Enabled     bool   `json:"enabled"`
+	Label       string `json:"label"`
+	Permission  string `json:"permission"`
+	Endpoint    string `json:"endpoint"`
+	Method      string `json:"method"`
+	Route       string `json:"route"`
+	ResolverKey string `json:"resolver_key"`
+	Payload     struct {
+		FamilyIDs [1]string `json:"family_ids"`
+		Locales   [1]string `json:"locales"`
+		Channel   string    `json:"channel"`
+	} `json:"payload"`
+	Description string `json:"description,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	ReasonCode  string `json:"reason_code,omitempty"`
+}
+
+func translationMatrixCellPayload(family translationservices.FamilyRecord, locale string, adm *Admin, create matrixCreateAction) *matrixCell {
 	required := translationMatrixLocaleRequired(family, locale)
 	variant, hasVariant := translationMatrixVariantForLocale(family, locale)
 	assignment, hasAssignment := translationMatrixLatestAssignment(family, locale)
 	blockers := translationMatrixLocaleBlockers(family, locale)
 	state := translationMatrixCellState(family, locale, required, variant, hasVariant, assignment, hasAssignment, blockers)
-	payload := map[string]any{
-		"locale":        locale,
-		"state":         state,
-		"required":      required,
-		"not_required":  !required,
-		"fallback":      state == translationMatrixCellStateFallback,
-		"blocker_codes": translationMatrixBlockerCodes(blockers),
+	payload := &matrixCell{
+		Locale:       locale,
+		State:        state,
+		Required:     required,
+		NotRequired:  !required,
+		Fallback:     state == translationMatrixCellStateFallback,
+		BlockerCodes: translationMatrixBlockerCodes(blockers),
 	}
 	if hasVariant {
-		payload["variant"] = cloneFamilyVariantPayload(variant)
+		payload.Variant = cloneFamilyVariantPayload(variant)
 	}
 	if hasAssignment {
-		payload["assignment"] = map[string]any{
-			"id":          assignment.ID,
-			"status":      assignment.Status,
-			"assignee_id": assignment.AssigneeID,
-			"reviewer_id": assignment.ReviewerID,
-			"priority":    assignment.Priority,
-			"due_date":    assignment.DueDate,
-			"work_scope":  assignment.WorkScope,
+		payload.Assignment = &matrixAssignment{
+			ID:         assignment.ID,
+			Status:     assignment.Status,
+			AssigneeID: assignment.AssigneeID,
+			ReviewerID: assignment.ReviewerID,
+			Priority:   assignment.Priority,
+			DueDate:    assignment.DueDate,
+			WorkScope:  assignment.WorkScope,
 		}
 	}
-	payload["quick_actions"] = map[string]any{
-		"open":   translationMatrixOpenQuickAction(adm, family, locale, variant, hasVariant, assignment, hasAssignment, state),
-		"create": translationMatrixCreateQuickAction(adm, family, locale, required, hasVariant, hasAssignment, state, channel, createActionState),
-	}
+	payload.QuickActions.Open = translationMatrixOpenQuickAction(adm, family, locale, variant, hasVariant, assignment, hasAssignment, state)
+	payload.QuickActions.Create = create.forCell(family.ID, locale, required, hasVariant || hasAssignment, state)
 	return payload
 }
 
@@ -955,26 +1009,20 @@ func translationMatrixVariantForLocale(family translationservices.FamilyRecord, 
 
 func translationMatrixLatestAssignment(family translationservices.FamilyRecord, locale string) (translationservices.FamilyAssignment, bool) {
 	locale = normalizeCreateTranslationLocale(locale)
-	candidates := make([]translationservices.FamilyAssignment, 0, len(family.Assignments))
-	for _, assignment := range family.Assignments {
-		if normalizeCreateTranslationLocale(assignment.TargetLocale) != locale {
+	var latest translationservices.FamilyAssignment
+	found := false
+	for i := range family.Assignments {
+		assignment := &family.Assignments[i]
+		if normalizeCreateTranslationLocale(assignment.TargetLocale) != locale ||
+			strings.EqualFold(strings.TrimSpace(assignment.Status), string(translationcore.AssignmentStatusArchived)) {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(assignment.Status), string(translationcore.AssignmentStatusArchived)) {
-			continue
+		if !found || assignment.UpdatedAt.After(latest.UpdatedAt) ||
+			(assignment.UpdatedAt.Equal(latest.UpdatedAt) && assignment.ID < latest.ID) {
+			latest, found = *assignment, true
 		}
-		candidates = append(candidates, assignment)
 	}
-	if len(candidates) == 0 {
-		return translationservices.FamilyAssignment{}, false
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].UpdatedAt.Equal(candidates[j].UpdatedAt) {
-			return candidates[i].ID < candidates[j].ID
-		}
-		return candidates[i].UpdatedAt.After(candidates[j].UpdatedAt)
-	})
-	return candidates[0], true
+	return latest, found
 }
 
 func translationMatrixLocaleBlockers(family translationservices.FamilyRecord, locale string) []translationservices.FamilyBlocker {
@@ -1078,24 +1126,21 @@ func translationMatrixOpenQuickAction(
 	assignment translationservices.FamilyAssignment,
 	hasAssignment bool,
 	state string,
-) map[string]any {
-	action := map[string]any{
-		"enabled": false,
-		"label":   "Open",
-	}
+) matrixOpenAction {
+	action := matrixOpenAction{Label: "Open"}
 	if adm == nil {
-		action["reason"] = "Matrix routing is not configured."
-		action["reason_code"] = ActionDisabledReasonCodeMissingContext
+		action.Reason = "Matrix routing is not configured."
+		action.ReasonCode = ActionDisabledReasonCodeMissingContext
 		return action
 	}
 	if hasAssignment {
 		if href := translationMatrixAssignmentEditorURL(adm, assignment.ID); href != "" {
-			action["enabled"] = true
-			action["href"] = href
-			action["route"] = "translations.assignments.edit"
-			action["resolver_key"] = "admin.translations.assignments.edit"
-			action["label"] = "Open assignment"
-			action["description"] = "Open the assignment editor for this locale."
+			action.Enabled = true
+			action.Href = href
+			action.Route = "translations.assignments.edit"
+			action.ResolverKey = "admin.translations.assignments.edit"
+			action.Label = "Open assignment"
+			action.Description = "Open the assignment editor for this locale."
 			return action
 		}
 	}
@@ -1108,83 +1153,75 @@ func translationMatrixOpenQuickAction(
 			label = "Open source"
 		}
 		if href != "" {
-			action["enabled"] = true
-			action["href"] = href
-			action["label"] = label
-			action["description"] = "Open the content record for this locale."
+			action.Enabled = true
+			action.Href = href
+			action.Label = label
+			action.Description = "Open the content record for this locale."
 			return action
 		}
 	}
-	action["reason_code"] = ActionDisabledReasonCodeTranslationMissing
+	action.ReasonCode = ActionDisabledReasonCodeTranslationMissing
 	switch state {
 	case translationMatrixCellStateFallback:
-		action["reason"] = "Fallback content is still in use for this locale. Create the locale before opening work."
+		action.Reason = "Fallback content is still in use for this locale. Create the locale before opening work."
 	case translationMatrixCellStateNotRequired:
-		action["reason_code"] = ActionDisabledReasonCodeInvalidStatus
-		action["reason"] = "This locale is optional for the current family policy."
+		action.ReasonCode = ActionDisabledReasonCodeInvalidStatus
+		action.Reason = "This locale is optional for the current family policy."
 	default:
-		action["reason"] = "No variant or assignment exists for this locale yet."
+		action.Reason = "No variant or assignment exists for this locale yet."
 	}
 	return action
 }
 
-func translationMatrixCreateQuickAction(
-	adm *Admin,
-	family translationservices.FamilyRecord,
-	locale string,
-	required bool,
-	hasVariant bool,
-	hasAssignment bool,
-	state string,
-	channel string,
-	createActionState map[string]any,
-) map[string]any {
-	action := map[string]any{
-		"enabled":    false,
-		"label":      "Create locale",
-		"permission": PermAdminTranslationsEdit,
+// Resolve request-scoped routing and permissions once. Each cell receives
+// its own value copy, including the single-family, single-locale payload.
+func newMatrixCreateAction(adm *Admin, channel string, createActionState map[string]any) matrixCreateAction {
+	group := strings.TrimSpace(adm.AdminAPIGroup())
+	if group == "" {
+		group = "admin.api"
 	}
-	if adm == nil {
-		action["reason"] = "Matrix routing is not configured."
-		action["reason_code"] = ActionDisabledReasonCodeMissingContext
+	const route = "translations.matrix.actions.create_missing"
+	action := matrixCreateAction{
+		Label:       "Create locale",
+		Permission:  PermAdminTranslationsEdit,
+		Method:      "POST",
+		Route:       route,
+		ResolverKey: group + "." + route,
+		Endpoint:    resolveURLWith(adm.URLs(), group, route, nil, nil),
+	}
+	action.Payload.Channel = strings.TrimSpace(channel)
+	action.Enabled, _ = createActionState["enabled"].(bool)
+	if !action.Enabled {
+		action.Reason = toString(createActionState["reason"])
+		action.ReasonCode = toString(createActionState["reason_code"])
+	}
+	return action
+}
+
+func (action matrixCreateAction) forCell(familyID, locale string, required, exists bool, state string) matrixCreateAction {
+	action.Payload.FamilyIDs[0] = familyID
+	action.Payload.Locales[0] = locale
+	if !action.Enabled {
 		return action
 	}
-	adminAPIGroup := strings.TrimSpace(adm.AdminAPIGroup())
-	if adminAPIGroup == "" {
-		adminAPIGroup = "admin.api"
-	}
-	action["endpoint"] = resolveURLWith(adm.URLs(), adminAPIGroup, "translations.matrix.actions.create_missing", nil, nil)
-	action["method"] = "POST"
-	action["route"] = "translations.matrix.actions.create_missing"
-	action["resolver_key"] = adminAPIGroup + ".translations.matrix.actions.create_missing"
-	action["payload"] = map[string]any{
-		"family_ids": []string{family.ID},
-		"locales":    []string{locale},
-		"channel":    strings.TrimSpace(channel),
-	}
-	enabled, ok := createActionState["enabled"].(bool)
-	if !ok || !enabled {
-		action["reason"] = toString(createActionState["reason"])
-		action["reason_code"] = toString(createActionState["reason_code"])
-		return action
-	}
-	if hasVariant || hasAssignment {
-		action["reason"] = "Locale work already exists for this cell."
-		action["reason_code"] = ActionDisabledReasonCodeInvalidStatus
+	action.Enabled = false
+	if exists {
+		action.Reason = "Locale work already exists for this cell."
+		action.ReasonCode = ActionDisabledReasonCodeInvalidStatus
 		return action
 	}
 	if !required {
-		action["reason"] = "This locale is optional for the current family policy."
-		action["reason_code"] = ActionDisabledReasonCodeInvalidStatus
+		action.Reason = "This locale is optional for the current family policy."
+		action.ReasonCode = ActionDisabledReasonCodeInvalidStatus
 		return action
 	}
 	if state != translationMatrixCellStateMissing && state != translationMatrixCellStateFallback {
-		action["reason"] = "Only missing locale cells can create new work."
-		action["reason_code"] = ActionDisabledReasonCodeInvalidStatus
+		action.Reason = "Only missing locale cells can create new work."
+		action.ReasonCode = ActionDisabledReasonCodeInvalidStatus
 		return action
 	}
-	action["enabled"] = true
-	action["description"] = "Create the missing locale variant and refresh matrix readiness."
+	action.Enabled = true
+	action.Description = "Create the missing locale variant and refresh matrix readiness."
 	return action
 }
 

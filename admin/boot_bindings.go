@@ -1101,12 +1101,7 @@ func (p *panelBinding) withTranslationReadinessRecord(ctx AdminContext, record m
 	if len(readiness) == 0 {
 		return record
 	}
-	cloned := primitives.CloneAnyMap(record)
-	if cloned == nil {
-		cloned = map[string]any{}
-	}
-	applyTranslationReadinessFields(cloned, readiness)
-	return cloned
+	return recordWithTranslationReadiness(record, readiness)
 }
 
 func (p *panelBinding) withTranslationReadinessRecordCached(ctx AdminContext, record map[string]any, filters map[string]any, policy TranslationPolicy, cache *translationReadinessRequirementsCache) map[string]any {
@@ -1117,11 +1112,15 @@ func (p *panelBinding) withTranslationReadinessRecordCached(ctx AdminContext, re
 	if len(readiness) == 0 {
 		return record
 	}
-	cloned := primitives.CloneAnyMap(record)
-	if cloned == nil {
-		cloned = map[string]any{}
-	}
-	applyTranslationReadinessFields(cloned, readiness)
+	return recordWithTranslationReadiness(record, readiness)
+}
+
+// The readiness builder returns a fresh map for each record. Only the
+// repository row needs a copy before adding the derived fields.
+func recordWithTranslationReadiness(record, readiness map[string]any) map[string]any {
+	cloned := make(map[string]any, len(record)+3)
+	maps.Copy(cloned, record)
+	setTranslationReadinessFields(cloned, readiness)
 	return cloned
 }
 
@@ -1129,10 +1128,10 @@ func applyTranslationReadinessFields(record map[string]any, readiness map[string
 	if record == nil || len(readiness) == 0 {
 		return
 	}
-	normalizedReadiness := primitives.CloneAnyMap(readiness)
-	if normalizedReadiness == nil {
-		normalizedReadiness = map[string]any{}
-	}
+	setTranslationReadinessFields(record, primitives.CloneAnyMap(readiness))
+}
+
+func setTranslationReadinessFields(record, normalizedReadiness map[string]any) {
 	state := normalizeTranslationReadinessState(toString(normalizedReadiness["readiness_state"]))
 	normalizedReadiness["readiness_state"] = state
 	if groupID := strings.TrimSpace(toString(normalizedReadiness["family_id"])); groupID != "" {

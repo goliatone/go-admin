@@ -112,24 +112,23 @@ func buildRecordTranslationReadinessWithCache(
 	groupID := translationFamilyIDFromRecord(record)
 	readyForPublish := readinessState == translationReadinessStateReady
 
+	quickCreate := translationReadinessQuickCreatePayload(record, requiredLocales, missingLocales, requirements, requirementsResolved)
 	readiness := map[string]any{
 		"family_id":                         groupID,
 		"required_locales":                  requiredLocales,
 		"available_locales":                 availableLocales,
 		"missing_required_locales":          missingLocales,
-		"recommended_locale":                translationReadinessRecommendedLocale(missingLocales, requiredLocales),
+		"recommended_locale":                quickCreate.RecommendedLocale,
 		"missing_required_fields_by_locale": missingFields,
 		"readiness_state":                   readinessState,
 		"ready_for_transition":              map[string]bool{translationReadinessTransitionPublish: readyForPublish},
 		"evaluated_channel":                 environment,
 		"requirements_resolved":             requirementsResolved,
+		"missing_locales":                   append([]string{}, quickCreate.MissingLocales...),
+		"required_for_publish":              append([]string{}, quickCreate.RequiredForPublish...),
+		"default_assignment":                translationReadinessDefaultAssignmentPayload(quickCreate.DefaultAssignment),
+		"quick_create":                      translationReadinessQuickCreatePayloadMap(quickCreate),
 	}
-	quickCreate := translationReadinessQuickCreatePayload(record, requiredLocales, missingLocales, requirements, requirementsResolved)
-	readiness["missing_locales"] = append([]string{}, quickCreate.MissingLocales...)
-	readiness["recommended_locale"] = quickCreate.RecommendedLocale
-	readiness["required_for_publish"] = append([]string{}, quickCreate.RequiredForPublish...)
-	readiness["default_assignment"] = translationReadinessDefaultAssignmentPayload(quickCreate.DefaultAssignment)
-	readiness["quick_create"] = translationReadinessQuickCreatePayloadMap(quickCreate)
 	if localeMetadata := translationReadinessLocaleMetadata(record); len(localeMetadata) > 0 {
 		readiness["locale_metadata"] = localeMetadata
 	}
@@ -351,39 +350,34 @@ func translationReadinessBatchAvailableLocales(records []map[string]any) map[str
 	if len(records) == 0 {
 		return nil
 	}
-	grouped := map[string]map[string]struct{}{}
+	grouped := make(map[string][]string, len(records))
 	for _, record := range records {
 		key := translationReadinessGroupKey(record)
 		if key == "" {
 			continue
 		}
-		if grouped[key] == nil {
-			grouped[key] = map[string]struct{}{}
+		locales, seen := grouped[key]
+		if !seen {
+			locales = make([]string, 0, 2)
 		}
 		for _, locale := range normalizedLocaleList(record["available_locales"]) {
-			normalized := strings.ToLower(strings.TrimSpace(locale))
-			if normalized == "" {
-				continue
+			if normalized := strings.ToLower(strings.TrimSpace(locale)); normalized != "" {
+				locales = append(locales, normalized)
 			}
-			grouped[key][normalized] = struct{}{}
 		}
 		if locale := strings.TrimSpace(toString(record["locale"])); locale != "" {
-			grouped[key][strings.ToLower(locale)] = struct{}{}
+			locales = append(locales, strings.ToLower(locale))
 		}
+		grouped[key] = locales
 	}
 	if len(grouped) == 0 {
 		return nil
 	}
-	out := make(map[string][]string, len(grouped))
-	for key, values := range grouped {
-		locales := make([]string, 0, len(values))
-		for locale := range values {
-			locales = append(locales, locale)
-		}
-		sort.Strings(locales)
-		out[key] = locales
+	for key, locales := range grouped {
+		slices.Sort(locales)
+		grouped[key] = slices.Compact(locales)
 	}
-	return out
+	return grouped
 }
 
 func translationReadinessMissingLocales(required, available []string) []string {
