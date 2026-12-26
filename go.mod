@@ -10,12 +10,12 @@ require (
 	github.com/gofiber/fiber/v2 v2.52.13
 	github.com/gofiber/fiber/v3 v3.6.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/goliatone/go-auth v0.45.7
-	github.com/goliatone/go-auth/adapters/featuregate v0.45.7
-	github.com/goliatone/go-cms v0.60.9
+	github.com/goliatone/go-auth v0.46.0
+	github.com/goliatone/go-auth/adapters/featuregate v0.46.0
+	github.com/goliatone/go-cms v0.61.0
 	github.com/goliatone/go-command v0.27.1
-	github.com/goliatone/go-crud v0.27.3
-	github.com/goliatone/go-crud/gql v0.27.3
+	github.com/goliatone/go-crud v0.28.0
+	github.com/goliatone/go-crud/gql v0.28.0
 	github.com/goliatone/go-dashboard v0.15.9
 	github.com/goliatone/go-errors v0.12.0
 	github.com/goliatone/go-featuregate v0.6.3
@@ -24,16 +24,16 @@ require (
 	github.com/goliatone/go-job v0.20.0
 	github.com/goliatone/go-logger v0.10.1
 	github.com/goliatone/go-masker v0.2.0
-	github.com/goliatone/go-notifications v0.16.4
+	github.com/goliatone/go-notifications v0.17.0
 	github.com/goliatone/go-options v0.7.2
-	github.com/goliatone/go-persistence-bun v0.17.1
-	github.com/goliatone/go-repository-bun v0.16.2
+	github.com/goliatone/go-persistence-bun v0.18.0
+	github.com/goliatone/go-repository-bun v0.18.1
 	github.com/goliatone/go-router v0.65.3
-	github.com/goliatone/go-search v0.14.5
-	github.com/goliatone/go-search/adapters/goadmin v0.14.5
+	github.com/goliatone/go-search v0.15.0
+	github.com/goliatone/go-search/adapters/goadmin v0.15.0
 	github.com/goliatone/go-theme v0.5.2
 	github.com/goliatone/go-urlkit v0.7.0
-	github.com/goliatone/go-users v0.27.6
+	github.com/goliatone/go-users v0.28.0
 	github.com/google/uuid v1.6.0
 	github.com/julienschmidt/httprouter v1.3.0
 	github.com/mattn/go-sqlite3 v1.14.34
@@ -113,8 +113,8 @@ require (
 	github.com/goliatone/go-composite-fs v0.3.0 // indirect
 	github.com/goliatone/go-config v0.15.1 // indirect
 	github.com/goliatone/go-print v0.4.1 // indirect
-	github.com/goliatone/go-repository-cache v0.7.3 // indirect
-	github.com/goliatone/go-services v0.15.3
+	github.com/goliatone/go-repository-cache v0.8.0 // indirect
+	github.com/goliatone/go-services v0.16.0
 	github.com/goliatone/go-slug v0.1.0 // indirect
 	github.com/goodsign/monday v1.0.2 // indirect
 	github.com/google/cel-go v0.30.0 // indirect
