@@ -2,6 +2,8 @@ package quickstart
 
 import (
 	"context"
+	"errors"
+	"html"
 	"net/http"
 	"path"
 	"strings"
@@ -66,7 +68,12 @@ func (h *contentEntryHandlers) createForPanelWithCanonicalTarget(c router.Contex
 	if locale := strings.TrimSpace(anyToString(record["locale"])); locale == "" {
 		record["locale"] = defaultLocaleValue("", h.cfg.DefaultLocale)
 	}
-	if status := strings.TrimSpace(anyToString(record["status"])); status == "" {
+	if panel.HasEditorialBinding() {
+		if !panel.AllowEditorialWrite(c) {
+			return admin.ErrForbidden
+		}
+		record = editorialPayload(record, schema)
+	} else if status := strings.TrimSpace(anyToString(record["status"])); status == "" {
 		record["status"] = "draft"
 	}
 	created, err := panel.Create(adminCtx, record)
@@ -76,6 +83,9 @@ func (h *contentEntryHandlers) createForPanelWithCanonicalTarget(c router.Contex
 	baseSlug := contentTypeSlug(contentType, panelName)
 	routes := newContentEntryRoutes(h.cfg.BasePath, baseSlug, adminCtx.Channel)
 	createdID := anyToString(created["id"])
+	if panel.HasEditorialBinding() {
+		return editorialRedirect(c, created, appendQueryParam(routes.edit(createdID), "locale", adminCtx.Locale))
+	}
 	decision, hasDecision := resolveContentEntryPostCreateDecision(baseSlug, createdID, routes, h.postCreate)
 	requestedLocale := contentEntryRequestedLocale(c, "")
 	if target := canonicalPanelMutationRedirectTarget(
@@ -119,7 +129,10 @@ func (h *contentEntryHandlers) editForPanel(c router.Context, panelSlug string) 
 		}
 	}
 	values := contentEntryValues(record)
-	previewURL := h.previewActionURLForRecord(c, panelName, id, record, contentType)
+	previewURL := ""
+	if !panel.HasEditorialBinding() {
+		previewURL = h.previewActionURLForRecord(c, panelName, id, record, contentType)
+	}
 	return h.renderForm(c, panelName, panel, contentType, adminCtx, values, record, true, previewURL)
 }
 
@@ -142,6 +155,9 @@ func (h *contentEntryHandlers) previewForPanel(c router.Context, panelSlug strin
 	record, err := panel.Get(adminCtx, id)
 	if err != nil {
 		return contentEntryRouteError(panelName, "load record", id, err)
+	}
+	if panel.HasEditorialBinding() {
+		return admin.ErrForbidden
 	}
 	previewURL, err := h.previewURLForRecord(c.Context(), panelName, id, record, contentType)
 	if err != nil {
@@ -181,6 +197,9 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 	if err != nil {
 		return contentEntryRouteError(panelName, "load existing record", id, err)
 	}
+	if panel.HasEditorialBinding() && !panel.AllowEditorialWrite(c) {
+		return admin.ErrForbidden
+	}
 	existingTranslationState := contentEntryTranslationStateFromRecord(existingRecord)
 	if fallbackErr := contentEntryFallbackUpdateError(c, panelName, id, existingTranslationState); fallbackErr != nil {
 		return fallbackErr
@@ -192,6 +211,17 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 	}
 	if locale := strings.TrimSpace(anyToString(record["locale"])); locale == "" {
 		record["locale"] = defaultLocaleValue("", h.cfg.DefaultLocale)
+	}
+	if panel.HasEditorialBinding() {
+		target := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
+		reload := appendQueryParam(target.edit(id), "locale", adminCtx.Locale)
+		if action, _ := record["website_action"].(string); action != "" {
+			result, err := panel.RunAction(adminCtx, action, map[string]any{"expected": record["expected"], "revision": record["revision"]}, []string{id})
+			if err != nil {
+				return editorialFormError(c, reload, err)
+			}
+			return editorialRedirect(c, result, reload)
+		}
 	}
 	uiSchema := contentTypeUISchema(contentType)
 	capabilities := contentTypeCapabilities(contentType)
@@ -206,6 +236,15 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 		if err != nil {
 			return err
 		}
+	}
+	if panel.HasEditorialBinding() {
+		target := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
+		reload := appendQueryParam(target.edit(id), "locale", adminCtx.Locale)
+		result, err := panel.Update(adminCtx, id, editorialPayload(record, schema))
+		if err != nil {
+			return editorialFormError(c, reload, err)
+		}
+		return editorialRedirect(c, result, reload)
 	}
 	updated, err := panel.Update(adminCtx, id, record)
 	if err != nil {
@@ -353,4 +392,38 @@ func contentEntryValues(record map[string]any) map[string]any {
 		}
 	}
 	return values
+}
+
+func editorialPayload(record, schema map[string]any) map[string]any {
+	fields := map[string]any{}
+	properties, _ := schema["properties"].(map[string]any)
+	for key := range properties {
+		// Slug is hidden during edits. Keep its schema declaration so the
+		// adapter can fill a new translation from the current entry.
+		if value, exists := record[key]; exists || key == "slug" {
+			fields[key] = value
+		}
+	}
+	m := map[string]any{"editor_fields": fields, "expected": record["expected"], "revision": record["revision"], "slug": record["slug"]}
+	if v, ok := record["status"]; ok {
+		m["status"] = v
+	}
+	return m
+}
+
+func editorialRedirect(c router.Context, result map[string]any, target string) error {
+	if result["committed"] == true && result["refresh_required"] == true {
+		c.SetHeader("Cache-Control", "private, no-store")
+		return c.Status(http.StatusOK).SendString("Changes saved. The editor could not refresh. Reopen the entry before making more changes.")
+	}
+	return c.Redirect(target)
+}
+
+func editorialFormError(c router.Context, reload string, err error) error {
+	if !errors.Is(err, admin.ErrEditorialConflict) {
+		return err
+	}
+	c.SetHeader("Cache-Control", "private, no-store")
+	c.SetHeader("Content-Type", "text/html; charset=utf-8")
+	return c.Status(http.StatusConflict).SendString(`<p role="alert">This revision has changed. <a href="` + html.EscapeString(reload) + `">Reload</a> and review the newer revision before trying again.</p>`)
 }

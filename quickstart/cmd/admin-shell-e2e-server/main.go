@@ -16,6 +16,7 @@ import (
 	"github.com/goliatone/go-admin/admin"
 	"github.com/goliatone/go-admin/pkg/client"
 	"github.com/goliatone/go-admin/quickstart"
+	"github.com/goliatone/go-admin/quickstart/site"
 	dashcmp "github.com/goliatone/go-dashboard/components/dashboard"
 	router "github.com/goliatone/go-router"
 )
@@ -48,6 +49,33 @@ func main() {
 		"dist/product/gallery.css": {Data: []byte(`[data-component-gallery]{padding:2rem;overflow:auto}.gallery-section{margin-bottom:1.5rem}`)},
 	}))
 	routes.Get("/healthz", func(c router.Context) error { return c.SendString("ok") })
+	// Read-only publishing states. No CMS, command bus or operator credentials.
+	routes.Get("/admin/website/builds", func(c router.Context) error {
+		state := c.Query("state")
+		if state == "" {
+			state = "active"
+		}
+		v, ok := site.ExampleWebsiteViews("/admin")[state]
+		if !ok {
+			return admin.ErrNotFound
+		}
+		view := shellViewContext(adm, c, "Builds", "website")
+		view["website"] = v
+		if c.Query("entry") == "1" {
+			view["editorial"] = true
+			view["is_edit"] = true
+			view["editor_locale"] = v.Locale
+			view["editor_reload"] = "/admin/website/builds?entry=1&state=submit"
+			view["form_action"] = "/admin/content/guides/guide"
+			view["form_html"] = `<label>Title <input name="title" value="Guide"></label>`
+			return c.Render("resources/content/form", view)
+		}
+		if err := c.Render("resources/website/builds", view); err != nil {
+			log.Printf("render website builds: %v", err)
+			return err
+		}
+		return nil
+	})
 	routes.Get("/admin/users", func(c router.Context) error {
 		view := shellViewContext(adm, c, "Users", "users")
 		view["resource"] = "users"

@@ -8,8 +8,8 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/goliatone/go-admin v0.147.0
 	github.com/goliatone/go-admin/quickstart v0.147.0
-	github.com/goliatone/go-auth v0.46.0
-	github.com/goliatone/go-cms v0.61.0
+	github.com/goliatone/go-auth v0.47.0
+	github.com/goliatone/go-cms v0.62.0
 	github.com/goliatone/go-command v0.27.1
 	github.com/goliatone/go-config v0.15.1
 	github.com/goliatone/go-crud v0.28.0
@@ -22,7 +22,7 @@ require (
 	github.com/goliatone/go-logger v0.10.1
 	github.com/goliatone/go-persistence-bun v0.18.0
 	github.com/goliatone/go-repository-bun v0.18.1
-	github.com/goliatone/go-router v0.65.3
+	github.com/goliatone/go-router v0.66.0
 	github.com/goliatone/go-theme v0.5.2
 	github.com/goliatone/go-urlkit v0.7.0
 	github.com/goliatone/go-users v0.28.0
@@ -110,7 +110,7 @@ require (
 	github.com/gofiber/template/v2 v2.1.4 // indirect
 	github.com/gofiber/utils v1.2.0 // indirect
 	github.com/gofiber/utils/v2 v2.6.2 // indirect
-	github.com/goliatone/go-auth/adapters/featuregate v0.46.0 // indirect
+	github.com/goliatone/go-auth/adapters/featuregate v0.47.0 // indirect
 	github.com/goliatone/go-cache v0.3.1 // indirect
 	github.com/goliatone/go-composite-fs v0.3.0 // indirect
 	github.com/goliatone/go-crud/gql v0.28.0 // indirect

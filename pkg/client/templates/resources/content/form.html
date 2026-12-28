@@ -127,7 +127,11 @@
 
   {% include "resources/content/partials/entry-navigation.html" %}
 
-  {{ form_html|safe }}
+  {% if editorial %}
+    {% include "resources/website/editor.html" %}
+  {% else %}
+    {{ form_html|safe }}
+  {% endif %}
 </div>
 {% endblock %}
 

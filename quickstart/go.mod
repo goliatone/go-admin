@@ -8,8 +8,8 @@ require (
 	github.com/gofiber/fiber/v2 v2.52.13
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/goliatone/go-admin v0.147.0
-	github.com/goliatone/go-auth v0.46.0
-	github.com/goliatone/go-auth/adapters/featuregate v0.46.0
+	github.com/goliatone/go-auth v0.47.0
+	github.com/goliatone/go-auth/adapters/featuregate v0.47.0
 	github.com/goliatone/go-cache v0.3.1
 	github.com/goliatone/go-cms v0.61.0
 	github.com/goliatone/go-command v0.27.1
@@ -24,7 +24,7 @@ require (
 	github.com/goliatone/go-logger v0.10.1
 	github.com/goliatone/go-notifications v0.17.0
 	github.com/goliatone/go-persistence-bun v0.18.0
-	github.com/goliatone/go-router v0.65.3
+	github.com/goliatone/go-router v0.66.0
 	github.com/goliatone/go-search v0.15.0
 	github.com/goliatone/go-template v0.3.1
 	github.com/goliatone/go-theme v0.5.2
@@ -41,6 +41,8 @@ require (
 	github.com/uptrace/bun/dialect/sqlitedialect v1.2.18
 	github.com/uptrace/bun/driver/sqliteshim v1.2.18
 	github.com/valkey-io/valkey-go v1.0.72
+	golang.org/x/net v0.62.0
+	golang.org/x/sys v0.49.0
 	golang.org/x/text v0.43.0
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -202,9 +204,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/exp v0.0.0-20260218203240-3dfff04db8fa // indirect
-	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260401024825-9d38bb4040a9 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260401024825-9d38bb4040a9 // indirect
@@ -215,3 +215,7 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 	modernc.org/sqlite v1.46.1 // indirect
 )
+
+replace github.com/goliatone/go-admin => ..
+
+replace github.com/goliatone/go-cms => ../../go-cms

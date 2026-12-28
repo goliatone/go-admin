@@ -1,0 +1,39 @@
+<section class="space-y-4" aria-label="Website entry">
+  {% if website.Diagnostic == "denied" %}
+    <p role="alert">You don’t have permission to edit this entry.</p>
+  {% elif website.Diagnostic == "stale" %}
+    <p role="alert">This revision has changed. <a class="underline" href="{{ editor_reload }}">Reload</a> and review the newer revision before trying again.</p>
+  {% else %}
+    {% if is_edit %}
+      <p>Locale <strong>{{ editor_locale }}</strong> · Draft revision {{ website.Revision }} · Published revision {{ website.Published|default:"None" }}</p>
+      {% if website.Legacy %}<p role="alert">No verified published revision. Check every translation, save a complete draft and publish it again.</p>{% endif %}
+      {% if website.Pending %}<p role="status">Pending approval for revision {{ website.Revision }}</p>{% endif %}
+    {% endif %}
+    {% if not is_edit or website.CanEdit %}
+      <form method="post" action="{{ form_action }}" class="space-y-3">
+        {% include "resources/website/csrf.html" %}
+        {% if is_edit %}
+          <input type="hidden" name="revision" value="{{ website.Revision }}">
+          <input type="hidden" name="expected" value="{{ website.Expected }}">
+        {% endif %}
+        {{ form_html|safe }}
+        <button type="submit" class="btn btn-primary">{% if is_edit %}Save draft{% else %}Create entry{% endif %}</button>
+      </form>
+    {% endif %}
+    {% if website.CanPreview %}
+      <a class="btn btn-secondary" target="website-preview" href="{{ website.PreviewURL }}">Preview</a>
+      <iframe title="Draft preview" name="website-preview" sandbox="" referrerpolicy="no-referrer" width="100%" height="320" class="border rounded"></iframe>
+    {% endif %}
+    {% if website.CanSubmit or website.CanPublish or website.CanWithdraw %}
+      <p>Actions apply to the saved revision. Save any changes before continuing.</p>
+      <form method="post" action="{{ form_action }}" class="flex flex-wrap gap-2">
+        {% include "resources/website/csrf.html" %}
+        <input type="hidden" name="revision" value="{{ website.Revision }}">
+        <input type="hidden" name="expected" value="{{ website.Expected }}">
+        {% if website.CanSubmit %}<button type="submit" class="btn btn-primary" name="website_action" value="submit">Submit for approval</button>{% endif %}
+        {% if website.CanPublish %}<button type="submit" class="btn btn-primary" name="website_action" value="publish">Publish entry</button>{% endif %}
+        {% if website.CanWithdraw %}<button type="submit" class="btn btn-secondary" name="website_action" value="unpublish">Unpublish</button>{% endif %}
+      </form>
+    {% endif %}
+  {% endif %}
+</section>

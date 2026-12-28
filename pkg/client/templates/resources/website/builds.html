@@ -1,0 +1,80 @@
+{% extends "layout.html" %}
+{% block title %}Builds · Website{% endblock %}
+{% block page_pretitle %}Website{% endblock %}
+{% block page_title %}Builds{% endblock %}
+{% block content %}
+<div class="p-6 space-y-6 overflow-auto" data-website-builds>
+{% if not website.CanInspect %}
+  <p role="alert">You don’t have permission to inspect website builds.</p>
+{% else %}
+  <section aria-labelledby="live-title" class="border rounded-lg p-4 space-y-2">
+    <h2 id="live-title" class="text-lg font-semibold">Live website</h2>
+    {% if website.LiveState == "active" %}
+      <p>Live candidate <code class="break-all">{{ website.LiveCandidate }}</code></p>
+      <p>Activation ID <code class="break-all">{{ website.Activation }}</code></p>
+    {% elif website.LiveState == "first" %}
+      <p>First publication. No candidate is live yet.</p>
+    {% elif website.LiveState == "export-only" %}
+      <p>Export only. Check the external host for live status.</p>
+    {% else %}
+      <p role="status">Unknown. Confirm the live state with the host before activation.</p>
+    {% endif %}
+  </section>
+  <section aria-labelledby="attempt-title" class="border rounded-lg p-4 space-y-3">
+    <h2 id="attempt-title" class="text-lg font-semibold">Build attempt</h2>
+    <form method="get" action="{{ website.Root }}/website/builds" class="flex flex-wrap gap-2 items-center">
+      <label for="website-attempt">Attempt ID</label>
+      <input id="website-attempt" name="attempt" value="{{ website.Attempt }}" class="border rounded p-2" size="38" required>
+      {% if website.ReadyCandidate %}<input type="hidden" name="last" value="{{ website.ReadyCandidate }}">{% endif %}
+      <button class="btn btn-secondary" type="submit">Look up attempt</button>
+    </form>
+    {% if website.Status %}<p role="status">Attempt status <strong>{{ website.Status }}</strong></p>{% endif %}
+    {% if website.Diagnostic %}<p role="alert">{{ website.Diagnostic }}. Check the entry and try a new attempt. A previous candidate is unchanged.</p>{% endif %}
+    {% if website.Status == "running" %}<p>Refresh this URL to check the outcome.</p>{% endif %}
+    {% if website.CanBuild %}
+      {% if website.Status == "issued" %}
+        <form method="post" action="{{ website.Root }}/api/website/build">
+          {% include "resources/website/csrf.html" %}
+          <input type="hidden" name="attempt" value="{{ website.Attempt }}">
+          <input type="hidden" name="last" value="{{ website.ReadyCandidate }}">
+          <p>Keep this URL to recover the result if the connection drops.</p>
+          <button type="submit" class="btn btn-primary">Build candidate</button>
+        </form>
+      {% else %}
+        <a class="btn btn-secondary" href="{{ website.Root }}/website/builds{% if website.ReadyCandidate %}?last={{ website.ReadyCandidate }}{% endif %}">New attempt</a>
+      {% endif %}
+    {% endif %}
+  </section>
+  {% if website.ReadyCandidate %}
+    <section aria-labelledby="candidate-title" class="border rounded-lg p-4 space-y-3">
+      <h2 id="candidate-title" class="text-lg font-semibold">{% if website.Attempt and website.Status != "ready" %}Previous ready candidate{% else %}Verified candidate{% endif %}</h2>
+      <a class="underline break-all" href="{{ website.Root }}/website/builds/{{ website.ReadyCandidate }}">{{ website.ReadyCandidate }}</a>
+      <p>Predecessor <code class="break-all">{{ website.Predecessor|default:"None" }}</code></p>
+      {% if website.Expires %}<p>Expires {{ website.Expires }}</p>{% endif %}
+      <div class="grid gap-4 md:grid-cols-3">
+        <div><h3 class="font-semibold">Added</h3><ul>{% if not website.Added %}<li>None</li>{% endif %}{% for route in website.Added %}<li>{{ route }}</li>{% endfor %}</ul></div>
+        <div><h3 class="font-semibold">Changed</h3><ul>{% if not website.Changed %}<li>None</li>{% endif %}{% for route in website.Changed %}<li>{{ route }}</li>{% endfor %}</ul></div>
+        <div><h3 class="font-semibold">Removed</h3><ul>{% if not website.Removed %}<li>None</li>{% endif %}{% for route in website.Removed %}<li>{{ route }}</li>{% endfor %}</ul></div>
+      </div>
+      {% if website.Files %}
+        <h3 class="font-semibold">Inspect pages</h3>
+        <ul>{% for file in website.Files %}<li><a href="{{ file.URL }}" target="website-candidate" class="underline">{{ file.Label }}</a></li>{% endfor %}</ul>
+        <iframe name="website-candidate" title="Candidate page" sandbox="" referrerpolicy="no-referrer" width="100%" height="360" class="border rounded"></iframe>
+      {% endif %}
+      <div class="flex flex-wrap gap-2">
+        {% if website.CanExport %}<a class="btn btn-secondary" href="{{ website.Root }}/api/website/builds/{{ website.ReadyCandidate }}/inputs">Export inputs</a>{% endif %}
+        {% if website.CanPromote or website.CanRollback %}
+          <form method="post" class="flex gap-2">
+            {% include "resources/website/csrf.html" %}
+            <input type="hidden" name="candidate" value="{{ website.ReadyCandidate }}">
+            <input type="hidden" name="expected" value="{{ website.Activation }}">
+            {% if website.CanPromote %}<button type="submit" class="btn btn-primary" formaction="{{ website.Root }}/api/website/promote">Promote</button>{% endif %}
+            {% if website.CanRollback %}<button type="submit" class="btn btn-secondary" formaction="{{ website.Root }}/api/website/rollback">Roll back</button>{% endif %}
+          </form>
+        {% endif %}
+      </div>
+    </section>
+  {% else %}<p>No ready candidate selected.</p>{% endif %}
+{% endif %}
+</div>
+{% endblock %}

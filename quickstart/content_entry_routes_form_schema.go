@@ -44,6 +44,9 @@ func (h *contentEntryHandlers) renderForm(
 	resourceItem = contentEntryAttachTranslationLocaleLinks(resourceItem, routes, isEdit, h.translationUX && contentEntryPanelSupportsTranslationUX(panel))
 	translationState := contentEntryTranslationStateFromRecord(resourceItem)
 	formAction := routes.create()
+	if panel.HasEditorialBinding() && !isEdit && adminCtx.Locale != "" {
+		formAction = appendQueryParam(formAction, "locale", adminCtx.Locale)
+	}
 	if isEdit {
 		id := strings.TrimSpace(c.Param("id"))
 		formAction = routes.update(id)
@@ -65,6 +68,19 @@ func (h *contentEntryHandlers) renderForm(
 		UISchema: uiSchema,
 	}
 	renderOpts := formgenrender.RenderOptions{Values: values}
+	if panel.HasEditorialBinding() {
+		schema = deepCloneAnyMap(schema)
+		properties, _ := schema["properties"].(map[string]any)
+		delete(properties, "status")
+		delete(properties, "locale")
+		if isEdit {
+			delete(properties, "slug")
+		}
+		renderOpts.RenderMode = formgenrender.RenderModeFields
+		previewURL = ""
+		c.SetHeader("Cache-Control", "private, no-store")
+		c.SetHeader("X-Robots-Tag", "noindex")
+	}
 	requestCtx := c.Context()
 	if h.admin != nil {
 		requestCtx = admin.WithThemeSelectionFromRequest(requestCtx, c)
@@ -101,6 +117,12 @@ func (h *contentEntryHandlers) renderForm(
 			"capabilities": contentTypeCapabilities(contentType),
 			"navigation":   contentTypeNavigationCapability(contentType),
 		},
+	}
+	if panel.HasEditorialBinding() {
+		viewCtx["editorial"] = true
+		viewCtx["website"] = resourceItem["website"]
+		viewCtx["editor_locale"] = adminCtx.Locale
+		viewCtx["editor_reload"] = appendQueryParam(routes.edit(c.Param("id")), "locale", adminCtx.Locale)
 	}
 	if len(entryNavigation) > 0 {
 		viewCtx["entry_navigation"] = entryNavigation
