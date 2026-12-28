@@ -12,6 +12,7 @@ import (
 
 // PanelBuilder configures a panel before registration.
 type PanelBuilder struct {
+	editorial                      *editorialSlot
 	name                           string
 	repo                           Repository
 	listFields                     []Field
@@ -48,6 +49,7 @@ type PanelBuilder struct {
 
 // Panel represents a registered panel.
 type Panel struct {
+	editorial                      *editorialSlot
 	name                           string
 	repo                           Repository
 	listFields                     []Field
@@ -516,6 +518,7 @@ func (b *PanelBuilder) Build() (*Panel, error) {
 		b.hooks.BeforeUpdateWithID = chainBeforeUpdateWithID(b.hooks.BeforeUpdateWithID, workflowHook)
 	}
 	return &Panel{
+		editorial:                      b.editorial,
 		name:                           b.name,
 		repo:                           b.repo,
 		listFields:                     b.listFields,

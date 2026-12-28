@@ -1662,6 +1662,9 @@ func (p *panelBinding) recordBlockedTransition(ctx AdminContext, entityID, trans
 }
 
 func (p *panelBinding) Bulk(c router.Context, locale, action string, body map[string]any) (map[string]any, error) {
+	if p.panel.HasEditorialBinding() {
+		return nil, ErrEditorialShortcut
+	}
 	ctx := p.admin.adminContextFromRequest(c, locale)
 	body = mergePanelActionContext(body, locale, c.Query(adminkeys.KeyLocale), c.Query(adminkeys.KeyChannel), "", c.Query(adminkeys.KeyPolicyEntity))
 	body = mergePanelActionActorContext(body, ctx)

@@ -390,11 +390,17 @@ func (p *panelBinding) detailRecordWithActionState(ctx AdminContext, record map[
 }
 
 func (p *panelBinding) Create(c router.Context, locale string, body map[string]any) (map[string]any, error) {
+	if !p.panel.AllowEditorialWrite(c) {
+		return nil, ErrForbidden
+	}
 	ctx := p.admin.adminContextFromRequest(c, locale)
 	return p.panel.Create(ctx, body)
 }
 
 func (p *panelBinding) Update(c router.Context, locale string, id string, body map[string]any) (map[string]any, error) {
+	if !p.panel.AllowEditorialWrite(c) {
+		return nil, ErrForbidden
+	}
 	ctx := p.admin.adminContextFromRequest(c, locale)
 	if err := p.autosaveConflictForUpdate(ctx, id, body); err != nil {
 		return nil, err
@@ -679,10 +685,17 @@ func (p *panelBinding) panelDetailPath(id string) string {
 }
 
 func (p *panelBinding) Action(c router.Context, locale, action string, body map[string]any) (boot.ActionResponse, error) {
+	if !p.panel.AllowEditorialWrite(c) {
+		return boot.ActionResponse{}, ErrForbidden
+	}
 	body = mergePanelActionContext(body, locale, c.Query(adminkeys.KeyLocale), c.Query(adminkeys.KeyChannel), "", c.Query(adminkeys.KeyPolicyEntity))
 	adminCtx := p.admin.adminContextFromRequest(c, locale)
 	body = mergePanelActionActorContext(body, adminCtx)
 	ids := parseCommandIDs(body, c.Query(adminkeys.KeyID), c.Query(adminkeys.KeyIDs))
+	if p.panel.HasEditorialBinding() {
+		response, err := p.panel.RunActionResponse(adminCtx, action, body, ids)
+		return bootActionResponse(response), err
+	}
 	primaryID := resolvePrimaryActionID(body, ids)
 	actionDef, actionDefined := p.panel.findAction(action)
 	workflowBackedAction := actionDefined && shouldReturnWorkflowInvalidTransition(actionDef, action)

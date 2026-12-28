@@ -12,11 +12,33 @@ type Registry struct {
 	mu                 sync.RWMutex
 	logger             Logger
 	panels             map[string]*Panel
+	editorialSlots     map[editorialKey]*editorialSlot
 	modules            []Module
 	moduleIndex        map[string]Module
 	dashboardProviders map[string]DashboardProviderSpec
 	settings           map[string]SettingDefinition
 	panelTabs          map[string]map[string]PanelTab
+}
+
+// Dynamic panels are rebuilt on type edits. Keep their startup binding
+// with the type and environment, independent of the current panel slug.
+type editorialKey struct{ environment, typeID string }
+type editorialSlot struct{ EditorialBinding }
+
+func (r *Registry) editorialSlotFor(env, typeID string) *editorialSlot {
+	if r == nil || strings.TrimSpace(typeID) == "" {
+		return nil
+	}
+	key := editorialKey{strings.TrimSpace(env), strings.TrimSpace(typeID)}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.editorialSlots == nil {
+		r.editorialSlots = make(map[editorialKey]*editorialSlot)
+	}
+	if r.editorialSlots[key] == nil {
+		r.editorialSlots[key] = &editorialSlot{}
+	}
+	return r.editorialSlots[key]
 }
 
 // NewRegistry creates an empty registry.

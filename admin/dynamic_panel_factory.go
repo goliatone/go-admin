@@ -282,6 +282,7 @@ func (f *DynamicPanelFactory) createPanel(ctx context.Context, contentType *CMSC
 	}
 	panelName := f.panelName(panelSlug, env)
 	builder := f.panelBuilder(ctx, contentType, panelName, panelSlug)
+	builder.editorial = f.admin.Registry().editorialSlotFor(env, contentType.ID)
 	panel, err := f.registerDynamicPanel(panelName, builder, replaceExisting)
 	if err != nil {
 		return nil, err

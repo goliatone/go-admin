@@ -39,10 +39,42 @@ func normalizePanelSubresourceMethod(method string) string {
 	}
 }
 
+// EditorialBinding replaces persistence only on an explicitly registered,
+// single-type versioned panel. Install during host composition, before serving.
+type EditorialBinding interface {
+	AllowWrite(router.Context) bool
+	Read(AdminContext, string) (map[string]any, error)
+	Write(AdminContext, string, string, map[string]any) (map[string]any, error)
+}
+
+func (p *Panel) BindEditorial(b EditorialBinding) error {
+	if b == nil || p.HasEditorialBinding() {
+		return errors.New("invalid or duplicate editorial binding")
+	}
+	if p.editorial == nil {
+		p.editorial = &editorialSlot{}
+	}
+	p.editorial.EditorialBinding = b
+	return nil
+}
+
+func (p *Panel) HasEditorialBinding() bool {
+	return p != nil && p.editorial != nil && p.editorial.EditorialBinding != nil
+}
+func (p *Panel) AllowEditorialWrite(c router.Context) bool {
+	return !p.HasEditorialBinding() || p.editorial.AllowWrite(c)
+}
+
+var ErrEditorialConflict = errors.New("stale")
+var ErrEditorialShortcut = errors.New("use a single reviewed revision")
+
 // Get returns a single record if permitted.
 func (p *Panel) Get(ctx AdminContext, id string) (map[string]any, error) {
 	if err := requirePermissionWithAuthorizer(p.authorizer, ctx.Context, p.permissions.View, p.name); err != nil {
 		return nil, err
+	}
+	if p.HasEditorialBinding() {
+		return p.editorial.Read(ctx, id)
 	}
 	return p.repo.Get(ctx.Context, id)
 }
@@ -52,13 +84,26 @@ func (p *Panel) List(ctx AdminContext, opts ListOptions) ([]map[string]any, int,
 	if err := requirePermissionWithAuthorizer(p.authorizer, ctx.Context, p.permissions.View, p.name); err != nil {
 		return nil, 0, err
 	}
-	return p.repo.List(ctx.Context, opts)
+	records, total, err := p.repo.List(ctx.Context, opts)
+	if err != nil || !p.HasEditorialBinding() {
+		return records, total, err
+	}
+	for i, row := range records {
+		records[i], err = p.editorial.Read(ctx, toString(row["id"]))
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	return records, total, nil
 }
 
 // Create inserts a record with hooks and permissions.
 func (p *Panel) Create(ctx AdminContext, record map[string]any) (map[string]any, error) {
 	if err := requirePermissionWithAuthorizer(p.authorizer, ctx.Context, p.permissions.Create, p.name); err != nil {
 		return nil, err
+	}
+	if p.HasEditorialBinding() {
+		return p.editorial.Write(ctx, "new", "", record)
 	}
 	if p.hooks.BeforeCreate != nil {
 		if err := p.hooks.BeforeCreate(ctx, record); err != nil {
@@ -85,6 +130,9 @@ func (p *Panel) Create(ctx AdminContext, record map[string]any) (map[string]any,
 func (p *Panel) Update(ctx AdminContext, id string, record map[string]any) (map[string]any, error) {
 	if err := requirePermissionWithAuthorizer(p.authorizer, ctx.Context, p.permissions.Edit, p.name); err != nil {
 		return nil, err
+	}
+	if p.HasEditorialBinding() {
+		return p.editorial.Write(ctx, "save", id, record)
 	}
 	if p.hooks.BeforeUpdateWithID != nil {
 		if err := p.hooks.BeforeUpdateWithID(ctx, id, record); err != nil {
@@ -119,6 +167,9 @@ func (p *Panel) Delete(ctx AdminContext, id string) error {
 	if err := requirePermissionWithAuthorizer(p.authorizer, ctx.Context, p.permissions.Delete, p.name); err != nil {
 		captureActionExecutionFailureDiagnostic(ctx.Context, p.name, "delete", ActionScopeDetail, "permission", id, []string{id}, err)
 		return err
+	}
+	if p.HasEditorialBinding() {
+		return ErrEditorialShortcut
 	}
 	if p.hooks.BeforeDelete != nil {
 		if err := p.hooks.BeforeDelete(ctx, id); err != nil {

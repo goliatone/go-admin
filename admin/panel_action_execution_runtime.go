@@ -10,6 +10,21 @@ import (
 
 // RunActionResponse dispatches a command-backed action and returns a structured response.
 func (p *Panel) RunActionResponse(ctx AdminContext, name string, payload map[string]any, ids []string) (ActionResponse, error) {
+	if p.HasEditorialBinding() {
+		if len(ids) != 1 || ids[0] == "" {
+			return ActionResponse{}, ErrEditorialShortcut
+		}
+		if err := requirePermissionWithAuthorizer(p.authorizer, ctx.Context, p.permissions.Edit, p.name); err != nil {
+			return ActionResponse{}, err
+		}
+		switch name {
+		case "submit", "publish", "unpublish":
+			data, err := p.editorial.Write(ctx, name, ids[0], payload)
+			return ActionResponse{Data: data, StatusCode: 200}, err
+		default:
+			return ActionResponse{}, ErrEditorialShortcut
+		}
+	}
 	for _, action := range p.actions {
 		if action.Name != name || action.CommandName == "" || p.commandBus == nil {
 			continue
@@ -67,6 +82,9 @@ func (p *Panel) RunAction(ctx AdminContext, name string, payload map[string]any,
 
 // RunBulkAction dispatches a command-backed bulk action.
 func (p *Panel) RunBulkAction(ctx AdminContext, name string, payload map[string]any, ids []string) error {
+	if p.HasEditorialBinding() {
+		return ErrEditorialShortcut
+	}
 	action, ok := p.findBulkActionDefinition(name)
 	if !ok {
 		return p.bulkActionFailure(ctx, name, ActionScopeBulk, "lookup", ids, notFoundDomainError("bulk action not found", map[string]any{
