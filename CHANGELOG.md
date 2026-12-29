@@ -1,10 +1,29 @@
 # Changelog
 
+# [0.148.0](https://github.com/goliatone/go-admin/compare/v0.147.0...v0.148.0) - (2026-12-29)
+
+## <!-- 1 -->🐛 Bug Fixes
+
+- Deps replace ([3aba237](https://github.com/goliatone/go-admin/commit/3aba2373595b315fe9c2f14c3aa1bd6dfdab69c4))  - (goliatone)
+- Remove replace ([6e0c3c2](https://github.com/goliatone/go-admin/commit/6e0c3c2ca92142a8177c0b760e084fa6f9a0b561))  - (goliatone)
+- Site publishing ([e7cde96](https://github.com/goliatone/go-admin/commit/e7cde961c78cc475f2edbc18a6560fa4212ed178))  - (goliatone)
+
+## <!-- 16 -->➕ Add
+
+- Go site module ([488a348](https://github.com/goliatone/go-admin/commit/488a348fba70c68aad4811a3bd1f8bfa0ee08bd7))  - (goliatone)
+
 # [0.147.0](https://github.com/goliatone/go-admin/compare/v0.146.1...v0.147.0) - (2026-12-26)
+
+
+New minor release: v0.147.0
 
 ## <!-- 1 -->🐛 Bug Fixes
 
 - **examples:** Handle Fiber shutdown before serving without masking startup errors ([7f4a5a8](https://github.com/goliatone/go-admin/commit/7f4a5a80470eef8063018d6807b6e033d5c0399f))  - (goliatone)
+
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.147.0 ([f64eda8](https://github.com/goliatone/go-admin/commit/f64eda897521d9549e88a3f7f3c65a9d863dabb8))  - (goliatone)
 
 ## <!-- 30 -->📝 Other
 
