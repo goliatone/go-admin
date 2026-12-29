@@ -189,5 +189,3 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 	modernc.org/sqlite v1.46.1
 )
-
-replace github.com/goliatone/go-cms => ../go-cms
