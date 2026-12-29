@@ -1,12 +1,25 @@
 # Changelog
 
+# [0.149.0](https://github.com/goliatone/go-admin/compare/v0.148.0...v0.149.0) - (2026-12-29)
+
+## <!-- 1 -->🐛 Bug Fixes
+
+- Use go-cms v0.63.0 for complete publishing inventories ([08a44f8](https://github.com/goliatone/go-admin/commit/08a44f84720ff19d8431ad74c6f321c191555a21))  - (goliatone)
+
 # [0.148.0](https://github.com/goliatone/go-admin/compare/v0.147.0...v0.148.0) - (2026-12-29)
+
+
+New minor release: v0.148.0
 
 ## <!-- 1 -->🐛 Bug Fixes
 
 - Deps replace ([3aba237](https://github.com/goliatone/go-admin/commit/3aba2373595b315fe9c2f14c3aa1bd6dfdab69c4))  - (goliatone)
 - Remove replace ([6e0c3c2](https://github.com/goliatone/go-admin/commit/6e0c3c2ca92142a8177c0b760e084fa6f9a0b561))  - (goliatone)
 - Site publishing ([e7cde96](https://github.com/goliatone/go-admin/commit/e7cde961c78cc475f2edbc18a6560fa4212ed178))  - (goliatone)
+
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.148.0 ([fd5d0a4](https://github.com/goliatone/go-admin/commit/fd5d0a4fc7a36cd11d058d6f2fbb94a1bedd28dd))  - (goliatone)
 
 ## <!-- 16 -->➕ Add
 
