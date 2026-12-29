@@ -11,7 +11,7 @@ require (
 	github.com/goliatone/go-auth v0.47.0
 	github.com/goliatone/go-auth/adapters/featuregate v0.47.0
 	github.com/goliatone/go-cache v0.3.1
-	github.com/goliatone/go-cms v0.61.0
+	github.com/goliatone/go-cms v0.62.0
 	github.com/goliatone/go-command v0.27.1
 	github.com/goliatone/go-dashboard v0.15.9
 	github.com/goliatone/go-errors v0.12.0
@@ -217,5 +217,3 @@ require (
 )
 
 replace github.com/goliatone/go-admin => ..
-
-replace github.com/goliatone/go-cms => ../../go-cms

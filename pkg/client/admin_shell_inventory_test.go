@@ -64,6 +64,7 @@ var authenticatedTemplateInventory = map[string]adminShellInventoryEntry{
 	"resources/users/detail.html":                    {"users", "quickstart"},
 	"resources/users/form.html":                      {"users", "quickstart"},
 	"resources/users/list.html":                      {"users", "quickstart"},
+	"resources/website/builds.html":                  {"website", "quickstart"},
 }
 
 // packagedDocumentOwners classifies every template that owns an HTML document.
