@@ -81,7 +81,8 @@ func (p *Publishing) RegisterCommands(bus *admin.CommandBus) (admin.CommandRegis
 	return set.Commit()
 }
 func (p *Publishing) build(ctx context.Context, m BuildWebsite) (WebsiteResult, error) {
-	result, e := p.attempt(ctx, m.Attempt, true)
+	receipt, e := p.attempt(ctx, m.Attempt, true)
+	result := receipt.WebsiteResult
 	p.audit(ctx, WebsiteAudit{Operation: WebsiteBuild, Attempt: m.Attempt, Candidate: result.Candidate, Outcome: result.Status}, e)
 	return result, websiteError(e)
 }

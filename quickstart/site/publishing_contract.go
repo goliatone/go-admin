@@ -105,6 +105,8 @@ type WebsiteWorkflow interface {
 // PublishingConfig is immutable after registration. Scope.Project is the
 // allowlist for every published and draft value. Assets never come from request paths.
 type PublishingConfig struct {
+	// DraftOnly marks private working copies with no public delivery lifecycle.
+	DraftOnly   func(WebsiteRevision) bool
 	AdminRoot   string
 	CMS         WebsiteCMS
 	Publication cms.PublicationRequest
@@ -116,7 +118,12 @@ type PublishingConfig struct {
 	Redirects   map[string]string
 	Retirements []string
 	// Prepare may derive navigation, search files and links from the projected snapshot.
-	Prepare             func(context.Context, *cms.PublishedSnapshot, *publisher.BuildInput) error
+	Prepare func(context.Context, *cms.PublishedSnapshot, *publisher.BuildInput) error
+	// PrepareWithReport replaces Prepare when supplied. Decisions stay in the
+	// actor-scoped attempt receipt and never enter the portable build input.
+	PrepareWithReport func(context.Context, *cms.PublishedSnapshot, *publisher.BuildInput) (map[string]string, error)
+	// PreparePreview can apply the same projection with a single private revision.
+	PreparePreview      func(context.Context, *cms.PublishedSnapshot, *publisher.BuildInput, WebsiteRevision) error
 	Principal           func(context.Context) (WebsitePrincipal, bool)
 	Allow               func(context.Context, string, uuid.UUID) bool
 	Audit               func(context.Context, WebsiteAudit)
@@ -127,6 +134,7 @@ type PublishingConfig struct {
 
 type WebsiteFile struct{ Label, URL string }
 type WebsiteView struct {
+	Inventory                                                map[string]string
 	Root, CSRF, Locale, Entry, Expected                      string
 	Revision, Published                                      int
 	Pending, ApprovalRequired, Legacy                        bool

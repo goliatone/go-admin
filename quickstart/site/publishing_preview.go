@@ -68,7 +68,9 @@ func privateHeaders(w http.ResponseWriter) {
 	h.Set("X-Robots-Tag", "noindex, nofollow")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'")
+	// Match the frame sandbox so Lax session cookies reach protected assets
+	// and links. Never grant script execution in a same-origin preview.
+	h.Set("Content-Security-Policy", "sandbox allow-same-origin; default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'")
 }
 
 func (p *Publishing) preview(w http.ResponseWriter, r *http.Request) error {
@@ -102,6 +104,9 @@ func (p *Publishing) preview(w http.ResponseWriter, r *http.Request) error {
 	rev, _, err := p.revision(ctx, id)
 	if err != nil {
 		return err
+	}
+	if p.cfg.Types[rev.Type].Supporting || p.draftOnly(rev) {
+		return ErrWebsiteDenied
 	}
 	if rev.Revision != n {
 		return ErrWebsiteStale
@@ -247,7 +252,7 @@ func (p *Publishing) display(w http.ResponseWriter, m displayFiles, key, prefix 
 					if a.Val == "" {
 						continue
 					}
-				case "id", "class", "alt", "title", "width", "height", "rel", "lang", "dir", "role", "aria-label", "sizes", "media", "type":
+				case "hidden", "id", "class", "alt", "title", "width", "height", "rel", "lang", "dir", "role", "aria-label", "sizes", "media", "type":
 				default:
 					continue
 				}

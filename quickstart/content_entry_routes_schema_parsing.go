@@ -163,6 +163,9 @@ func parseValue(raw string, info schemaPathInfo) any {
 	trimmed := strings.TrimSpace(raw)
 	stype := strings.TrimSpace(info.Type)
 	switch stype {
+	case "string":
+		// A string can contain a JSON example. Keep its spelling and whitespace.
+		return raw
 	case "boolean":
 		return parseBoolValue(trimmed)
 	case "integer":

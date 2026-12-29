@@ -56,6 +56,9 @@ func safeWebsiteMedia(mt string) bool {
 }
 
 func (p *Publishing) plan(ctx context.Context, draft *WebsiteRevision, locale string) (pub.BuildInput, error) {
+	return p.planForAttempt(ctx, draft, locale, nil)
+}
+func (p *Publishing) planForAttempt(ctx context.Context, draft *WebsiteRevision, locale string, receipt *websiteReceipt) (pub.BuildInput, error) {
 	var in pub.BuildInput
 	req := p.cfg.Publication
 	req.Cutoff = time.Now().UTC()
@@ -126,16 +129,36 @@ func (p *Publishing) plan(ctx context.Context, draft *WebsiteRevision, locale st
 		}
 		in.Targets = append(in.Targets, generator.PlanTarget{Key: fmt.Sprintf("%s/%s", v.ID, v.Locale), Path: route, Locale: v.Locale, Template: typ.Template, Indexable: true, View: view})
 	}
-	if p.cfg.Prepare != nil {
-		if e := p.cfg.Prepare(ctx, snap, &in); e != nil {
+	if draft != nil && p.cfg.PreparePreview != nil {
+		if err := p.cfg.PreparePreview(ctx, snap, &in, *draft); err != nil {
+			return in, websiteError(err)
+		}
+	} else {
+		if p.cfg.PrepareWithReport != nil {
+			var report map[string]string
+			report, err = p.cfg.PrepareWithReport(ctx, snap, &in)
+			if err == nil && receipt != nil {
+				receipt.Inventory = report
+			}
+		} else if p.cfg.Prepare != nil {
+			err = p.cfg.Prepare(ctx, snap, &in)
+		}
+		if e := err; e != nil {
 			if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
 				return in, e
 			}
 			return in, ErrWebsiteInvalid
 		}
 	}
+	if draft != nil {
+		in.Assets = slices.DeleteFunc(in.Assets, func(a pub.Asset) bool { return a.MediaType == "text/javascript" })
+	}
 	for _, a := range slices.Concat(in.Assets, in.HostFiles) {
-		if !safeWebsiteMedia(a.MediaType) || !validWebsiteRoute(a.Path) || a.SHA256 != pub.Digest(a.Data) || strings.HasPrefix(a.Path, "/") {
+		// Only allow immutable, host-pinned scripts in public builds.
+		script := draft == nil && a.MediaType == "text/javascript" && a.Immutable && strings.HasSuffix(a.Path, ".js") && slices.ContainsFunc(p.cfg.Assets, func(pin pub.Asset) bool {
+			return pin.Path == a.Path && pin.SHA256 == a.SHA256 && pin.MediaType == a.MediaType
+		})
+		if (!script && !safeWebsiteMedia(a.MediaType)) || !validWebsiteRoute(a.Path) || a.SHA256 != pub.Digest(a.Data) || strings.HasPrefix(a.Path, "/") {
 			return in, ErrWebsiteInvalid
 		}
 	}

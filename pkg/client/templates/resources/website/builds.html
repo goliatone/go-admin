@@ -29,6 +29,12 @@
       <button class="btn btn-secondary" type="submit">Look up attempt</button>
     </form>
     {% if website.Status %}<p role="status">Attempt status <strong>{{ website.Status }}</strong></p>{% endif %}
+    {% if website.Inventory %}
+      <details>
+        <summary>Build inventory</summary>
+        <ul>{% for route, reason in website.Inventory sorted %}<li><code>{{ route }}</code> — {{ reason }}</li>{% endfor %}</ul>
+      </details>
+    {% endif %}
     {% if website.Diagnostic %}<p role="alert">{{ website.Diagnostic }}. Check the entry and try a new attempt. A previous candidate is unchanged.</p>{% endif %}
     {% if website.Status == "running" %}<p>Refresh this URL to check the outcome.</p>{% endif %}
     {% if website.CanBuild %}
@@ -59,7 +65,7 @@
       {% if website.Files %}
         <h3 class="font-semibold">Inspect pages</h3>
         <ul>{% for file in website.Files %}<li><a href="{{ file.URL }}" target="website-candidate" class="underline">{{ file.Label }}</a></li>{% endfor %}</ul>
-        <iframe name="website-candidate" title="Candidate page" sandbox="" referrerpolicy="no-referrer" width="100%" height="360" class="border rounded"></iframe>
+        <iframe name="website-candidate" title="Candidate page" sandbox="allow-same-origin" referrerpolicy="no-referrer" width="100%" height="360" class="border rounded"></iframe>
       {% endif %}
       <div class="flex flex-wrap gap-2">
         {% if website.CanExport %}<a class="btn btn-secondary" href="{{ website.Root }}/api/website/builds/{{ website.ReadyCandidate }}/inputs">Export inputs</a>{% endif %}

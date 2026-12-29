@@ -23,6 +23,29 @@ import (
 	router "github.com/goliatone/go-router"
 )
 
+type editorialTextarea struct{ Name, Label, Value string }
+
+// Keep authored text out of the form renderer's HTML indentation pass.
+// Formatting the contents of a textarea changes the submitted Markdown.
+func editorialTextareas(properties, values map[string]any) []editorialTextarea {
+	var fields []editorialTextarea
+	for name, raw := range properties {
+		prop, _ := raw.(map[string]any)
+		if prop["type"] != "string" || prop["x-formgen:widget"] != "textarea" || prop["readOnly"] == true || prop["writeOnly"] == true {
+			continue
+		}
+		label, _ := prop["title"].(string)
+		if label == "" {
+			label = name
+		}
+		value, _ := values[name].(string)
+		fields = append(fields, editorialTextarea{name, label, value})
+		delete(properties, name)
+	}
+	sort.Slice(fields, func(i, j int) bool { return fields[i].Name < fields[j].Name })
+	return fields
+}
+
 //nolint:funlen // This renderer assembles a single cohesive form view model.
 func (h *contentEntryHandlers) renderForm(
 	c router.Context,
@@ -68,6 +91,7 @@ func (h *contentEntryHandlers) renderForm(
 		UISchema: uiSchema,
 	}
 	renderOpts := formgenrender.RenderOptions{Values: values}
+	var textareas []editorialTextarea
 	if panel.HasEditorialBinding() {
 		schema = deepCloneAnyMap(schema)
 		properties, _ := schema["properties"].(map[string]any)
@@ -76,6 +100,7 @@ func (h *contentEntryHandlers) renderForm(
 		if isEdit {
 			delete(properties, "slug")
 		}
+		textareas = editorialTextareas(properties, values)
 		renderOpts.RenderMode = formgenrender.RenderModeFields
 		previewURL = ""
 		c.SetHeader("Cache-Control", "private, no-store")
@@ -120,6 +145,7 @@ func (h *contentEntryHandlers) renderForm(
 	}
 	if panel.HasEditorialBinding() {
 		viewCtx["editorial"] = true
+		viewCtx["editor_textareas"] = textareas
 		viewCtx["website"] = resourceItem["website"]
 		viewCtx["editor_locale"] = adminCtx.Locale
 		viewCtx["editor_reload"] = appendQueryParam(routes.edit(c.Param("id")), "locale", adminCtx.Locale)

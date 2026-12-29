@@ -252,7 +252,7 @@ func (b websitePanel) Write(ac admin.AdminContext, op, raw string, body map[stri
 	if e != nil {
 		return nil, e
 	}
-	if r.Type != b.typ {
+	if r.Type != b.typ || (op != "save" && op != "unpublish" && p.draftOnly(r)) {
 		return nil, ErrWebsiteDenied
 	}
 	event.Revision = r.Revision
@@ -374,13 +374,21 @@ func readSnapshot(body map[string]any, prior []content.ContentVersionTranslation
 	return s, nil
 }
 
+func (p *Publishing) draftOnly(r WebsiteRevision) bool {
+	return p.cfg.DraftOnly != nil && p.cfg.DraftOnly(r)
+}
+
 func (p *Publishing) EditorView(ctx context.Context, r WebsiteRevision, locale string) WebsiteView {
 	v := WebsiteView{Root: p.cfg.AdminRoot, Entry: r.Entry.String(), Locale: locale, Expected: r.Expected, Revision: r.Revision, Published: r.Published, Legacy: r.Legacy, Pending: r.Pending, ApprovalRequired: r.ApprovalRequired}
 	if !p.allowed(ctx, EntryRead, r.Entry) {
 		return WebsiteView{Diagnostic: "denied"}
 	}
 	v.CanEdit = p.allowed(ctx, EntryEdit, r.Entry)
-	v.CanPreview = r.Revision > 0 && p.allowed(ctx, WebsitePreview, r.Entry) && slices.Contains(p.cfg.Site.Locales, locale)
+	if p.draftOnly(r) {
+		v.Pending, v.ApprovalRequired = false, false
+		return v
+	}
+	v.CanPreview = !p.cfg.Types[r.Type].Supporting && r.Revision > 0 && p.allowed(ctx, WebsitePreview, r.Entry) && slices.Contains(p.cfg.Site.Locales, locale)
 	v.CanSubmit = r.Revision > 0 && r.Revision != r.Published && r.ApprovalRequired && !r.Pending && p.allowed(ctx, EntrySubmit, r.Entry)
 	v.CanPublish = r.Revision > 0 && r.Revision != r.Published && (!r.ApprovalRequired || r.Pending) && p.allowed(ctx, EntryPublish, r.Entry)
 	v.CanWithdraw = r.Published > 0 && p.allowed(ctx, EntryWithdraw, r.Entry)

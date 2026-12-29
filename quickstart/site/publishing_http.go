@@ -61,7 +61,7 @@ func (p *Publishing) Builds(ctx context.Context, attempt, id string) (WebsiteVie
 	var expires time.Time
 	v.CanBuild = p.allowed(ctx, WebsiteBuild, uuid.Nil)
 	if attempt != "" {
-		a, e := p.Attempt(ctx, attempt)
+		a, e := p.attempt(ctx, attempt, false)
 		if e != nil {
 			return v, e
 		}
@@ -69,6 +69,7 @@ func (p *Publishing) Builds(ctx context.Context, attempt, id string) (WebsiteVie
 		v.Diagnostic = a.Diagnostic
 		if a.Candidate != "" {
 			id = a.Candidate
+			v.Inventory = a.Inventory
 		}
 	}
 	if id != "" {

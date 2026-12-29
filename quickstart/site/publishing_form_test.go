@@ -1,7 +1,9 @@
 package site
 
 import (
+	"html"
 	"io"
+	"io/fs"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
@@ -16,6 +18,23 @@ import (
 	"github.com/goliatone/go-cms/content"
 )
 
+func TestWebsiteFrameSandbox(t *testing.T) {
+	w := httptest.NewRecorder()
+	privateHeaders(w)
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.HasPrefix(csp, "sandbox allow-same-origin;") || !strings.Contains(csp, "default-src 'none'") {
+		t.Fatalf("unexpected private sandbox: %s", csp)
+	}
+	for _, name := range []string{"editor", "builds"} {
+		data, err := fs.ReadFile(client.Templates(), "resources/website/"+name+".html")
+		webcheck(t, err)
+		frame := regexp.MustCompile(`<iframe\b[^>]*>`).Find(data)
+		if !strings.Contains(string(frame), ` sandbox="allow-same-origin"`) {
+			t.Errorf("%s frame must preserve the session without script privileges: %s", name, frame)
+		}
+	}
+}
+
 // Follow the actual schema form action. No locale cookie or language header
 // should be necessary to create a translation selected on the New page.
 func TestWebsiteCreateLocale(t *testing.T) {
@@ -29,7 +48,13 @@ func TestWebsiteCreateLocale(t *testing.T) {
 	adm, e := admin.New(cfg, admin.Dependencies{})
 	webcheck(t, e)
 	schema := map[string]any{
-		"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string"}, "slug": map[string]any{"type": "string"}},
+		"type": "object", "properties": map[string]any{
+			"title":      map[string]any{"type": "string"},
+			"slug":       map[string]any{"type": "string"},
+			"body":       map[string]any{"type": "string", "x-formgen:widget": "textarea"},
+			"sections":   map[string]any{"type": "string", "x-formgen:widget": "textarea"},
+			"references": map[string]any{"type": "string", "x-formgen:widget": "textarea"},
+		},
 		"required": []any{"title", "slug"},
 	}
 	_, e = f.db.NewUpdate().Model(&content.ContentType{ID: f.cfg.Publication.Scope.ContentTypes[0], Schema: schema}).Column("schema").WherePK().Exec(t.Context())
@@ -78,7 +103,11 @@ func TestWebsiteCreateLocale(t *testing.T) {
 	if len(edit) != 2 || !strings.Contains(edit[1], "locale=fr") {
 		t.Fatal("edit lost locale", edit)
 	}
-	values := url.Values{"csrf": {"ok"}, "title": {"Mes livres"}}
+	markdown := "# Mes livres\n\n    une ligne\n</textarea><b>texte</b>\n"
+	values := url.Values{"csrf": {"ok"}, "title": {"Mes livres"}, "body": {markdown},
+		"sections":   {`[ { "Heading": "Lire" } ]`},
+		"references": {`{"example": "A"}`},
+	}
 	for _, name := range []string{"expected", "revision"} {
 		match := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(form)
 		if len(match) != 2 {
@@ -94,5 +123,12 @@ func TestWebsiteCreateLocale(t *testing.T) {
 	if code != 200 || !strings.Contains(form, "Mes livres") || !strings.Contains(form, "Draft revision 1") {
 		t.Fatal("saved revision not visible", code)
 	}
-
+	// HTML drops the first newline after an opening textarea tag.
+	for _, name := range []string{"body", "sections", "references"} {
+		field := `name="` + name + `"`
+		control := regexp.MustCompile(`(?s)<textarea [^>]*` + field + `[^>]*>\n(.*?)</textarea>`).FindStringSubmatch(form)
+		if len(control) != 2 || html.UnescapeString(control[1]) != values.Get(name) || strings.Count(form, field) != 1 {
+			t.Fatalf("%s lost text or escaped its control", name)
+		}
+	}
 }

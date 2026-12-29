@@ -12,8 +12,9 @@ import (
 )
 
 type websiteReceipt struct {
-	Actor uuid.UUID
-	Scope string
+	Inventory map[string]string `json:",omitempty"`
+	Actor     uuid.UUID
+	Scope     string
 	WebsiteResult
 }
 
@@ -134,10 +135,11 @@ func (p *Publishing) readReceipt(id string, actor uuid.UUID) (websiteReceipt, er
 }
 
 func (p *Publishing) Attempt(ctx context.Context, id string) (WebsiteResult, error) {
-	return p.attempt(ctx, id, false)
+	a, err := p.attempt(ctx, id, false)
+	return a.WebsiteResult, err
 }
-func (p *Publishing) attempt(ctx context.Context, id string, build bool) (WebsiteResult, error) {
-	var empty WebsiteResult
+func (p *Publishing) attempt(ctx context.Context, id string, build bool) (websiteReceipt, error) {
+	var empty websiteReceipt
 	if !p.allowed(ctx, WebsiteInspect, uuid.Nil) || build && !p.allowed(ctx, WebsiteBuild, uuid.Nil) {
 		return empty, ErrWebsiteDenied
 	}
@@ -156,7 +158,7 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (Websit
 			return empty, err
 		}
 		if a.Status == "issued" {
-			return a.WebsiteResult, nil
+			return a, nil
 		}
 	}
 	lock, err := attemptLock(filepath.Join(dir, id+".lock"), false)
@@ -172,7 +174,7 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (Websit
 	}
 	if lock == nil && (a.Status == "issued" || a.Status == "running") {
 		a.Status = "running"
-		return a.WebsiteResult, nil
+		return a, nil
 	}
 	switch a.Status {
 	case "running":
@@ -182,7 +184,7 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (Websit
 		}
 	case "issued":
 		if !build {
-			return a.WebsiteResult, nil
+			return a, nil
 		}
 		a.Status = "running"
 		if p.storeReceipt(a) != nil {
@@ -190,7 +192,7 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (Websit
 		}
 		run, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
 		defer cancel()
-		in, e := p.plan(run, nil, "")
+		in, e := p.planForAttempt(run, nil, "", &a)
 		if e == nil {
 			c, err := p.publisher.Build(run, in)
 			e = err
@@ -207,6 +209,7 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (Websit
 				a.Status = "cancelled"
 			}
 			a.Candidate = ""
+			a.Inventory = nil
 			a.Diagnostic = websiteError(e).Error()
 			if a.Status == "cancelled" {
 				a.Diagnostic = "cancelled"
@@ -225,5 +228,5 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (Websit
 	default:
 		return empty, ErrWebsiteInvalid
 	}
-	return a.WebsiteResult, nil
+	return a, nil
 }
