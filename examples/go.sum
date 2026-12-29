@@ -188,8 +188,8 @@ github.com/goliatone/go-auth/adapters/featuregate v0.47.0 h1:NtgjVrvhPAwQCmyErLL
 github.com/goliatone/go-auth/adapters/featuregate v0.47.0/go.mod h1:RxQ4dxdSujLQgBHzA145QtYnkuFQPg2gmJaQZHpdgEM=
 github.com/goliatone/go-cache v0.3.1 h1:I3AijvmWPWCcwe60iDPYgg3BnaE3N+EaefJigs4z5xE=
 github.com/goliatone/go-cache v0.3.1/go.mod h1:/Sjv3+lO0mwZ1oDxUhjKbTyz2n3I5ZJHcTFq5yGV0c0=
-github.com/goliatone/go-cms v0.62.0 h1:RowLO84ocDNFLF451DYxomXRMUwXHOJXVfeL4938JBc=
-github.com/goliatone/go-cms v0.62.0/go.mod h1:kW2a4AlREKmV7QUh4zsFSe/2Rh50Xg/xyevHe3/Jjwg=
+github.com/goliatone/go-cms v0.63.0 h1:g3aljaBbUMObRw6iZXxZLWBRqd8z6iio7uRZNZb+VWc=
+github.com/goliatone/go-cms v0.63.0/go.mod h1:hY2ut8IKavuaBkI38YqChEILG+nWbvh5PGRBu1D8LvU=
 github.com/goliatone/go-command v0.27.1 h1:AHVfzZ1LbmPBD8ZG8wf5VaAi9N0Zx9dOwoLpPJ1S3rk=
 github.com/goliatone/go-command v0.27.1/go.mod h1:1WDiYzrubIDklIEvRXlwZhUn2rLyIdswxe4zS+RgHEg=
 github.com/goliatone/go-composite-fs v0.3.0 h1:dM/iD097b7FWyMVduGpS9HK3Swig7FVNUWfIUs/hp7o=

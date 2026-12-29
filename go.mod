@@ -12,7 +12,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/goliatone/go-auth v0.47.0
 	github.com/goliatone/go-auth/adapters/featuregate v0.47.0
-	github.com/goliatone/go-cms v0.62.0
+	github.com/goliatone/go-cms v0.63.0
 	github.com/goliatone/go-command v0.27.1
 	github.com/goliatone/go-crud v0.28.0
 	github.com/goliatone/go-crud/gql v0.28.0
