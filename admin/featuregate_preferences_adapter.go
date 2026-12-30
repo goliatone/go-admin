@@ -3,6 +3,9 @@ package admin
 import (
 	"context"
 	"strings"
+	"sync"
+
+	"github.com/goliatone/go-admin/internal/primitives"
 
 	"github.com/goliatone/go-featuregate/adapters/optionsadapter"
 	"github.com/goliatone/go-featuregate/ferrors"
@@ -124,6 +127,12 @@ func prefStoreRequiredError(ref state.Ref, operation string) error {
 	return ferrors.WrapSentinel(ErrPreferencesStoreRequired, "optionsadapter: preferences store is required", meta)
 }
 
+type systemFlagRead struct {
+	once      sync.Once
+	effective map[string]any
+	err       error
+}
+
 type preferencesStoreBridge struct {
 	store PreferencesStore
 }
@@ -136,11 +145,29 @@ func (b *preferencesStoreBridge) Resolve(ctx context.Context, input optionsadapt
 	for _, level := range input.Levels {
 		levels = append(levels, PreferenceLevel(level))
 	}
-	snapshot, err := b.store.Resolve(ctx, PreferencesResolveInput{
+	in := PreferencesResolveInput{
 		Scope:  fromUpstreamScope(input.Scope),
 		Levels: levels,
 		Keys:   append([]string(nil), input.Keys...),
-	})
+	}
+	// Only the unfiltered system layer is identical across shell feature checks.
+	// Keep scoped, keyed and multi-layer reads on the normal resolver path.
+	cache := preferenceReadsFromContext(ctx)
+	if cache != nil && in.Scope == (PreferenceScope{}) && len(in.Keys) == 0 && len(levels) == 1 && levels[0] == PreferenceLevelSystem {
+		value, _ := cache.systemFlags.LoadOrStore(b, &systemFlagRead{})
+		read := value.(*systemFlagRead)
+		read.once.Do(func() {
+			snapshot, err := b.store.Resolve(ctx, in)
+			if err != nil {
+				read.err = err
+				cache.systemFlags.CompareAndDelete(b, read)
+				return
+			}
+			read.effective = primitives.CloneAnyMapDeep(snapshot.Effective)
+		})
+		return optionsadapter.PreferencesSnapshot{Effective: primitives.CloneAnyMapDeep(read.effective)}, read.err
+	}
+	snapshot, err := b.store.Resolve(ctx, in)
 	if err != nil {
 		return optionsadapter.PreferencesSnapshot{}, err
 	}
@@ -151,6 +178,7 @@ func (b *preferencesStoreBridge) Upsert(ctx context.Context, input optionsadapte
 	if b == nil || b.store == nil {
 		return optionsadapter.PreferencesSnapshot{}, ErrPreferencesStoreRequired
 	}
+	defer invalidatePreferenceReads(ctx)
 	snapshot, err := b.store.Upsert(ctx, PreferencesUpsertInput{
 		Scope:  fromUpstreamScope(input.Scope),
 		Level:  PreferenceLevel(input.Level),
@@ -166,6 +194,7 @@ func (b *preferencesStoreBridge) Delete(ctx context.Context, input optionsadapte
 	if b == nil || b.store == nil {
 		return ErrPreferencesStoreRequired
 	}
+	defer invalidatePreferenceReads(ctx)
 	return b.store.Delete(ctx, PreferencesDeleteInput{
 		Scope: fromUpstreamScope(input.Scope),
 		Level: PreferenceLevel(input.Level),

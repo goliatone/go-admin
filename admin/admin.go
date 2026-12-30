@@ -792,7 +792,7 @@ type workflowActivityAware interface {
 
 func (a *Admin) resolveTheme(ctx context.Context) *ThemeSelection {
 	selector := ThemeSelector{Name: a.config.Theme, Variant: a.config.ThemeVariant}
-	if featureEnabled(a.featureGate, FeaturePreferences) && a.preferences != nil {
+	if systemFeatureEnabled(ctx, a.featureGate, FeaturePreferences) && a.preferences != nil {
 		if userID := userIDFromContext(ctx); userID != "" {
 			selector = mergeSelector(selector, a.preferences.ThemeSelectorForUser(ctx, userID))
 		}

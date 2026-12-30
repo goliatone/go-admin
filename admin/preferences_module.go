@@ -435,6 +435,7 @@ func (r *PreferencesRepository) clearPreferenceKeys(ctx context.Context, scope P
 		_, err := r.service.Clear(ctx, userID, clearKeys)
 		return err
 	}
+	defer invalidatePreferenceReads(ctx)
 	return r.service.Store().Delete(ctx, PreferencesDeleteInput{
 		Scope: scope,
 		Level: level,
@@ -450,6 +451,7 @@ func (r *PreferencesRepository) persistUpdatedPreferences(ctx context.Context, s
 	if level == PreferenceLevelUser {
 		return r.service.Save(ctx, userID, prefs)
 	}
+	defer invalidatePreferenceReads(ctx)
 	if _, err := r.service.Store().Upsert(ctx, PreferencesUpsertInput{
 		Scope:  scope,
 		Level:  level,

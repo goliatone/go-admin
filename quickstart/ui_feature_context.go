@@ -12,8 +12,15 @@ func withUIFeatureContext(ctx router.ViewContext, adm *admin.Admin, active strin
 	if ctx == nil {
 		ctx = router.ViewContext{}
 	}
-	activityEnabled := adm != nil && adm.ActivityReadEnabled()
-	activityFeatureEnabled := adm != nil && adm.ActivityFeatureEnabled()
+	var activityFeatureEnabled, activityEnabled bool
+	if capabilities, ok := any(adm).(interface {
+		ActivityCapabilities(context.Context) (bool, bool)
+	}); ok {
+		activityFeatureEnabled, activityEnabled = capabilities.ActivityCapabilities(reqCtx)
+	} else if adm != nil {
+		// Quickstart also builds against releases predating the combined accessor.
+		activityFeatureEnabled, activityEnabled = adm.ActivityFeatureEnabled(), adm.ActivityReadEnabled()
+	}
 	ctx["activity_enabled"] = activityEnabled
 	ctx["activity_feature_enabled"] = activityFeatureEnabled
 	ctx["translation_capabilities"] = translationCapabilitiesForContext(adm, reqCtx)

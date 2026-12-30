@@ -22,9 +22,17 @@ func featureEnabled(featureGate fggate.FeatureGate, feature FeatureKey) bool {
 }
 
 func featureEnabledKey(featureGate fggate.FeatureGate, feature string) bool {
+	return systemFeatureEnabled(context.Background(), featureGate, FeatureKey(feature))
+}
+
+func systemFeatureEnabled(ctx context.Context, featureGate fggate.FeatureGate, key FeatureKey) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	feature := string(key)
 	if featureGate == nil || strings.TrimSpace(feature) == "" {
 		return false
 	}
-	enabled, err := featureGate.Enabled(context.Background(), feature, fggate.WithScopeChain(fggate.ScopeChain{{Kind: fggate.ScopeSystem}}))
+	enabled, err := featureGate.Enabled(ctx, feature, fggate.WithScopeChain(fggate.ScopeChain{{Kind: fggate.ScopeSystem}}))
 	return err == nil && enabled
 }

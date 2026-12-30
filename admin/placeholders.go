@@ -101,6 +101,7 @@ func WithResolvedPermissionsCache(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(resolvedPermissionsCacheContextKey{}).(*resolvedPermissionsCache); ok {
 		return ctx
 	}
+	ctx = context.WithValue(ctx, preferenceReadsKey{}, &preferenceReads{})
 	return context.WithValue(ctx, resolvedPermissionsCacheContextKey{}, &resolvedPermissionsCache{})
 }
 

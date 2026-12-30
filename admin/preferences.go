@@ -408,6 +408,7 @@ func (s *PreferencesService) Save(ctx context.Context, userID string, prefs User
 	if len(update) == 0 {
 		return s.Get(ctx, scope.UserID)
 	}
+	defer invalidatePreferenceReads(ctx)
 	if _, err := s.store.Upsert(ctx, PreferencesUpsertInput{
 		Scope:  scope,
 		Level:  PreferenceLevelUser,
@@ -439,6 +440,7 @@ func (s *PreferencesService) Clear(ctx context.Context, userID string, keys []st
 	if len(keys) == 0 {
 		return s.Get(ctx, scope.UserID)
 	}
+	defer invalidatePreferenceReads(ctx)
 	if err := s.store.Delete(ctx, PreferencesDeleteInput{
 		Scope: scope,
 		Level: PreferenceLevelUser,
@@ -504,16 +506,58 @@ func (s *PreferencesService) DashboardOverrides(ctx context.Context, userID stri
 	return normalizeDashboardOverrides(prefs.DashboardPrefs)
 }
 
-// ThemeSelectorForUser builds a ThemeSelector using stored preferences when present.
+type preferenceReadsKey struct{}
+
+type preferenceReads struct {
+	themeSelectors sync.Map // preferenceReadKey -> *themeRead
+	systemFlags    sync.Map // *preferencesStoreBridge -> *systemFlagRead
+}
+
+func preferenceReadsFromContext(ctx context.Context) *preferenceReads {
+	if ctx == nil {
+		return nil
+	}
+	cache, _ := ctx.Value(preferenceReadsKey{}).(*preferenceReads)
+	return cache
+}
+
+type preferenceReadKey struct {
+	service *PreferencesService
+	scope   PreferenceScope
+}
+
+type themeRead struct {
+	once     sync.Once
+	selector ThemeSelector
+}
+
+func invalidatePreferenceReads(ctx context.Context) {
+	if cache := preferenceReadsFromContext(ctx); cache != nil {
+		cache.themeSelectors.Clear()
+		cache.systemFlags.Clear()
+	}
+}
+
+// ThemeSelectorForUser reuses only the stored theme within a request. Request
+// overrides are applied separately and filtered preference reads are unaffected.
 func (s *PreferencesService) ThemeSelectorForUser(ctx context.Context, userID string) ThemeSelector {
-	prefs, err := s.Get(ctx, userID)
-	if err != nil {
-		return ThemeSelector{}
+	cache := preferenceReadsFromContext(ctx)
+	if cache == nil {
+		prefs, _ := s.Get(ctx, userID)
+		return ThemeSelector{Name: prefs.Theme, Variant: prefs.ThemeVariant}
 	}
-	return ThemeSelector{
-		Name:    prefs.Theme,
-		Variant: prefs.ThemeVariant,
-	}
+	key := preferenceReadKey{s, mergePreferenceScope(ctx, PreferenceScope{UserID: userID})}
+	value, _ := cache.themeSelectors.LoadOrStore(key, &themeRead{})
+	read := value.(*themeRead)
+	read.once.Do(func() {
+		prefs, err := s.Get(ctx, userID)
+		if err != nil {
+			cache.themeSelectors.CompareAndDelete(key, read)
+			return
+		}
+		read.selector = ThemeSelector{Name: prefs.Theme, Variant: prefs.ThemeVariant}
+	})
+	return read.selector
 }
 
 func (s *PreferencesService) applyDefaultsToBase(base map[string]any) map[string]any {

@@ -65,101 +65,7 @@
 
 {% block scripts %}
 <script type="module">
-  import { WidgetGrid, echartsThemeScriptURL } from '{{ asset_base_path }}/assets/dist/dashboard/index.js';
-
-  const chartScriptCache = new Map();
-  const chartResizeObservers = new WeakMap();
-
-  function normalizeChartAssetsHost(rawHost) {
-    const trimmed = (rawHost || '').trim();
-    if (!trimmed) {
-      return '/dashboard/assets/echarts/';
-    }
-    return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
-  }
-
-  function ensureScript(src) {
-    if (!src) {
-      return Promise.resolve();
-    }
-    if (chartScriptCache.has(src)) {
-      return chartScriptCache.get(src);
-    }
-    const existing = document.querySelector(`script[src="${src}"]`);
-    if (existing) {
-      const done = Promise.resolve();
-      chartScriptCache.set(src, done);
-      return done;
-    }
-    const pending = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = src;
-      script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error(`Failed to load chart asset: ${src}`));
-      document.head.appendChild(script);
-    });
-    chartScriptCache.set(src, pending);
-    return pending;
-  }
-
-  async function ensureEChartsAssets(theme, assetsHost) {
-    const host = normalizeChartAssetsHost(assetsHost);
-    await ensureScript(`${host}echarts.min.js`);
-    await ensureScript(echartsThemeScriptURL(theme, host));
-  }
-
-  function parseChartOptions(container) {
-    const payloadEl = container.querySelector('script[data-chart-options]');
-    if (!payloadEl?.textContent) {
-      return null;
-    }
-    try {
-      return JSON.parse(payloadEl.textContent);
-    } catch (error) {
-      console.error('Failed to parse chart options', error);
-      return null;
-    }
-  }
-
-  function mountChart(container) {
-    const targetId = container.dataset.chartId;
-    const theme = (container.dataset.chartTheme || 'westeros').trim();
-    const options = parseChartOptions(container);
-    const target = targetId ? document.getElementById(targetId) : null;
-    if (!target || !options || !window.echarts) {
-      return;
-    }
-
-    const chart = window.echarts.getInstanceByDom(target) || window.echarts.init(target, theme, { renderer: 'canvas' });
-    chart.setOption(options, true);
-
-    if (!chartResizeObservers.has(container) && window.ResizeObserver) {
-      const observer = new ResizeObserver(() => {
-        try {
-          chart.resize();
-        } catch (resizeError) {
-          console.warn('Chart resize failed', resizeError);
-        }
-      });
-      observer.observe(target);
-      chartResizeObservers.set(container, observer);
-    }
-  }
-
-  async function hydrateSSRCharts() {
-    const containers = document.querySelectorAll('[data-echart-widget]');
-    for (const container of containers) {
-      const theme = (container.dataset.chartTheme || 'westeros').trim();
-      const assetsHost = container.dataset.chartAssetsHost || '';
-      try {
-        await ensureEChartsAssets(theme, assetsHost);
-        mountChart(container);
-      } catch (error) {
-        console.error('Failed to hydrate chart widget', error);
-      }
-    }
-  }
+  import { WidgetGrid, hydrateCharts } from '{{ asset_base_path }}/assets/dist/dashboard/index.js';
 
   async function initDashboard() {
     try {
@@ -175,7 +81,7 @@
         exportBtn.addEventListener('click', () => window.open(dashboardApi));
       }
 
-      await hydrateSSRCharts();
+      await hydrateCharts();
 
       const grid = new WidgetGrid({
         apiEndpoint: dashboardApi,
@@ -200,7 +106,6 @@
       });
 
       await grid.init(dashboardState);
-      await hydrateSSRCharts();
     } catch (error) {
       console.error('Failed to initialize dashboard:', error);
     }

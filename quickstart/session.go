@@ -141,11 +141,16 @@ func applyClaimsResourceRoles(session *SessionUser, claims authlib.AuthClaims) {
 
 // FilterSessionUser hides tenant/org data when those features are disabled.
 func FilterSessionUser(session SessionUser, gate fggate.FeatureGate) SessionUser {
-	if !featureEnabled(gate, string(admin.FeatureTenants)) {
+	return filterSessionUser(context.Background(), session, gate)
+}
+
+func filterSessionUser(ctx context.Context, session SessionUser, gate fggate.FeatureGate) SessionUser {
+	system := fggate.ScopeChain{{Kind: fggate.ScopeSystem}}
+	if !featureEnabledWithContext(ctx, gate, string(admin.FeatureTenants), system) {
 		session.TenantID = ""
 		session.Metadata = pruneSessionMetadata(session.Metadata, sessionTenantMetadataKeys)
 	}
-	if !featureEnabled(gate, string(admin.FeatureOrganizations)) {
+	if !featureEnabledWithContext(ctx, gate, string(admin.FeatureOrganizations), system) {
 		session.OrganizationID = ""
 		session.Metadata = pruneSessionMetadata(session.Metadata, sessionOrganizationMetadataKeys)
 	}

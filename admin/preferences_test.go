@@ -246,6 +246,50 @@ func TestPreferencesPanelRequiresPermissions(t *testing.T) {
 	}
 }
 
+type countedThemeStore struct {
+	PreferencesStore
+	reads int
+}
+
+func (s *countedThemeStore) Resolve(ctx context.Context, in PreferencesResolveInput) (PreferenceSnapshot, error) {
+	s.reads++
+	return s.PreferencesStore.Resolve(ctx, in)
+}
+
+func TestStoredThemeReadsAreRequestScoped(t *testing.T) {
+	store := &countedThemeStore{PreferencesStore: NewInMemoryPreferencesStore()}
+	service := NewPreferencesService(store).WithDefaults("base", "light")
+	ctx := WithResolvedPermissionsCache(context.Background())
+	for range 3 {
+		if got := service.ThemeSelectorForUser(ctx, "first"); got.Variant != "light" {
+			t.Fatal(got)
+		}
+	}
+	if store.reads != 1 {
+		t.Fatalf("repeated theme reads = %d", store.reads)
+	}
+	service.ThemeSelectorForUser(auth.WithActorContext(ctx, &auth.ActorContext{ActorID: "first", TenantID: "other"}), "first")
+	service.ThemeSelectorForUser(WithResolvedPermissionsCache(context.Background()), "first")
+	if store.reads != 3 {
+		t.Fatalf("tenant or request shared a read: %d", store.reads)
+	}
+	if _, err := service.Save(ctx, "first", UserPreferences{ThemeVariant: "dark"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.ThemeSelectorForUser(ctx, "first"); got.Variant != "dark" {
+		t.Fatal(got)
+	}
+	if got := service.ThemeSelectorForUser(ctx, "second"); got.Variant != "light" {
+		t.Fatal(got)
+	}
+	if _, err := service.Clear(ctx, "first", []string{preferencesKeyThemeVariant}); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.ThemeSelectorForUser(ctx, "first"); got.Variant != "light" {
+		t.Fatal(got)
+	}
+}
+
 func TestPreferencesInfluenceThemeResolution(t *testing.T) {
 	cfg := Config{
 		BasePath:      "/admin",

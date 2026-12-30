@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -68,6 +69,38 @@ function writeConcatenatedFile(target, sources) {
   writeFileSync(target, content);
 }
 
+// Keep static controls and the common data-driven navigation icons in the
+// first stylesheet. The full upstream file remains available to custom menus.
+function stageIconoir(target) {
+  const source = resolve(root, 'node_modules/iconoir/css/iconoir.css');
+  copyFile(source, resolve(target, 'iconoir.css'));
+  const css = readFileSync(source, 'utf8');
+  const rules = [...css.matchAll(/\.(iconoir-[\w-]+)::before\{[^}]+\}/g)];
+  const header = css.slice(0, rules[0]?.index);
+  if (!rules.length || header + rules.map(match => match[0]).join('') !== css) {
+    throw new Error('Unexpected Iconoir CSS format. Check the shell subset before upgrading.');
+  }
+
+  const common = new Set([
+    'activity', 'book', 'book-stack', 'building', 'calendar', 'compass', 'cube', 'dashboard',
+    'dashboard-dots', 'flash', 'folder', 'group', 'key', 'label', 'page-edit',
+    'plus', 'profile-circle', 'reports', 'settings', 'shield', 'star', 'user-circle',
+    'collapse', 'expand', 'package', 'switch-on', 'users', 'xmark',
+  ].map(name => 'iconoir-' + name));
+  for (const dir of [resolve(root, '../templates'), resolve(root, 'src')]) {
+    for (const file of readdirSync(dir, { recursive: true })) {
+      if (!/\.(html|ts|js)$/.test(file)) continue;
+      const content = readFileSync(resolve(dir, file), 'utf8');
+      for (const name of content.match(/\biconoir-[a-z0-9-]+/g) || []) common.add(name);
+    }
+  }
+  const shell = rules.filter(([, name]) => common.has(name)).map(([rule]) => rule);
+  const remaining = rules.filter(([, name]) => !common.has(name)).map(([, name]) => name.slice(8));
+  writeFileSync(resolve(target, 'shell.css'), header + shell.join('\n') + '\n');
+  const loader = readFileSync(resolve(root, 'src/runtime/iconoir.js'), 'utf8');
+  writeFileSync(resolve(target, 'loader.js'), loader.replace('__OTHER_ICONS__', remaining.join(' ')));
+}
+
 function stageRuntimeAssets() {
   // Build JS bundles into a staging directory first to avoid exposing partial outputs.
   run('vite', ['build'], { GO_ADMIN_ASSET_OUT_DIR: distStagingDir });
@@ -115,7 +148,7 @@ function stageRuntimeAssets() {
   // nested vendor/<package>/ path are removed when a release is downloaded,
   // even though they are present in the tagged source checkout.
   const thirdPartyDir = resolve(distStagingDir, 'third-party');
-  copyFile(resolve(root, 'node_modules/iconoir/css/iconoir.css'), resolve(thirdPartyDir, 'iconoir/iconoir.css'));
+  stageIconoir(resolve(thirdPartyDir, 'iconoir'));
   copyFile(resolve(root, 'node_modules/iconoir/LICENSE'), resolve(thirdPartyDir, 'iconoir/LICENSE'));
   copyFile(resolve(root, 'node_modules/simple-datatables/dist/style.css'), resolve(thirdPartyDir, 'simple-datatables/style.css'));
   copyFile(resolve(root, 'node_modules/simple-datatables/LICENSE'), resolve(thirdPartyDir, 'simple-datatables/LICENSE'));

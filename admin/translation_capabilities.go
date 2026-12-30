@@ -32,7 +32,7 @@ func TranslationCapabilitiesForContext(adm *Admin, reqCtx context.Context) map[s
 	}
 
 	modules := translationCapabilityModules(adm, reqCtx)
-	features := translationCapabilityFeatures(adm)
+	features := translationCapabilityFeatures(adm, reqCtx)
 	routes, resolverKeys := translationCapabilityRoutes(adm)
 	panels := translationCapabilityPanels(adm)
 
@@ -60,8 +60,8 @@ func translationCapabilityModules(adm *Admin, reqCtx context.Context) map[string
 	if adm == nil {
 		return map[string]any{}
 	}
-	exchangeEnabled := featureEnabled(adm.featureGate, FeatureTranslationExchange)
-	queueEnabled := featureEnabled(adm.featureGate, FeatureTranslationQueue)
+	exchangeEnabled := systemFeatureEnabled(reqCtx, adm.featureGate, FeatureTranslationExchange)
+	queueEnabled := systemFeatureEnabled(reqCtx, adm.featureGate, FeatureTranslationQueue)
 	queue := translationCapabilityModuleState(
 		adm,
 		reqCtx,
@@ -164,20 +164,20 @@ func translationCapabilityActionState(moduleEnabled, permissionAllowed bool, per
 	return out
 }
 
-func translationCapabilityFeatures(adm *Admin) map[string]any {
+func translationCapabilityFeatures(adm *Admin, reqCtx context.Context) map[string]any {
 	if adm == nil {
 		return map[string]any{}
 	}
 	return map[string]any{
-		"cms":         featureEnabled(adm.featureGate, FeatureCMS),
-		"dashboard":   featureEnabled(adm.featureGate, FeatureDashboard),
-		"suggestions": translationSuggestionCapability(adm),
+		"cms":         systemFeatureEnabled(reqCtx, adm.featureGate, FeatureCMS),
+		"dashboard":   systemFeatureEnabled(reqCtx, adm.featureGate, FeatureDashboard),
+		"suggestions": translationSuggestionCapability(adm, reqCtx),
 	}
 }
 
-func translationSuggestionCapability(adm *Admin) map[string]any {
+func translationSuggestionCapability(adm *Admin, reqCtx context.Context) map[string]any {
 	serviceConfigured := adm != nil && adm.TranslationSuggestionService() != nil
-	queueEnabled := adm != nil && featureEnabled(adm.featureGate, FeatureTranslationQueue)
+	queueEnabled := adm != nil && systemFeatureEnabled(reqCtx, adm.featureGate, FeatureTranslationQueue)
 	rpcAllowed := false
 	commandRegistration := translationSuggestionCommandRegistration(adm)
 	inlineResultSupported := commandRegistration.SupportsInlineResult()

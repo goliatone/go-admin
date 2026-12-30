@@ -11,7 +11,9 @@
   {% if external_assets and external_assets.iconoir_css %}
   <link rel="stylesheet" href="{{ external_assets.iconoir_css }}">
   {% else %}
-  <link rel="stylesheet" href="{{ asset_base_path }}/assets/dist/third-party/iconoir/iconoir.css">
+  <link rel="stylesheet" href="{{ asset_base_path }}/assets/dist/third-party/iconoir/shell.css">
+  <script defer src="{{ asset_base_path }}/assets/dist/third-party/iconoir/loader.js"></script>
+  <noscript><link rel="stylesheet" href="{{ asset_base_path }}/assets/dist/third-party/iconoir/iconoir.css"></noscript>
   {% endif %}
   <link rel="stylesheet" href="{{ adminURL("formgen/formgen-vanilla.css") }}">
   {% block before_app_styles %}{% endblock %}
@@ -21,11 +23,10 @@
   {% else %}
   <link rel="stylesheet" href="{{ asset_base_path }}/assets/dist/third-party/simple-datatables/style.css">
   {% endif %}
-  <!-- Pre-load ECharts for dashboard charts -->
   {% if external_assets and external_assets.echarts_js %}
-  <script src="{{ external_assets.echarts_js }}"></script>
+  <meta name="admin-echarts-src" content="{{ external_assets.echarts_js }}">
   {% else %}
-  <script src="{{ asset_base_path }}/assets/dist/third-party/echarts/echarts.min.js"></script>
+  <meta name="admin-echarts-src" content="{{ asset_base_path }}/assets/dist/third-party/echarts/echarts.min.js">
   {% endif %}
   {% if theme and theme.styles and theme.styles.root %}
   <style>

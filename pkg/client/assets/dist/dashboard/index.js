@@ -1,16 +1,16 @@
 import { createLogger as f } from "../shared/logger.js";
 import { escapeAttribute as u, escapeHTML as o } from "../shared/html.js";
-import { httpRequest as _ } from "../shared/transport/http-client.js";
-import { s as E } from "../chunks/status-vocabulary-BYdivV6D.js";
-import { t as A } from "../chunks/sortable.esm-ChQrsKAN.js";
-import { n as T, t as C } from "../chunks/application-widgets-ghhHXoXr.js";
-var N = class {
+import { httpRequest as S } from "../shared/transport/http-client.js";
+import { s as _ } from "../chunks/status-vocabulary-BYdivV6D.js";
+import { t as E } from "../chunks/sortable.esm-ChQrsKAN.js";
+import { n as A, t as T } from "../chunks/application-widgets-ghhHXoXr.js";
+var C = class {
   constructor() {
     this.sortableInstances = [];
   }
   enable(t, e) {
     t.querySelectorAll("[data-widgets-grid]").forEach((a) => {
-      const n = A.create(a, {
+      const i = E.create(a, {
         handle: ".widget-drag-handle",
         draggable: "[data-widget]",
         animation: 150,
@@ -22,7 +22,7 @@ var N = class {
           e();
         }
       });
-      this.sortableInstances.push(n);
+      this.sortableInstances.push(i);
     });
   }
   disable() {
@@ -30,15 +30,15 @@ var N = class {
       t.destroy();
     }), this.sortableInstances = [];
   }
-}, z = class {
+}, N = class {
   toggleWidth(t, e, a) {
-    const n = e === a ? a / 2 : a;
-    return this.applyWidth(t, n), n;
+    const i = e === a ? a / 2 : a;
+    return this.applyWidth(t, i), i;
   }
   applyWidth(t, e) {
     t.dataset.span = e.toString(), t.style.setProperty("--span", e.toString());
   }
-}, j = class {
+}, z = class {
   toggle(t) {
     const e = t.dataset.hidden !== "true";
     return this.applyVisibility(t, e), e;
@@ -46,9 +46,9 @@ var N = class {
   applyVisibility(t, e) {
     e ? (t.dataset.hidden = "true", t.classList.add("is-hidden")) : (delete t.dataset.hidden, t.classList.remove("is-hidden"));
   }
-}, k = f("DashboardPersistence"), B = class {
+}, j = f("DashboardPersistence"), k = class {
   async save(t, e) {
-    const a = await _(t, {
+    const a = await S(t, {
       method: "POST",
       json: e
     });
@@ -59,10 +59,10 @@ var N = class {
       const e = await fetch(t);
       return e.ok ? await e.json() : null;
     } catch (e) {
-      return k.warn("Failed to load layout preferences:", e), null;
+      return j.warn("Failed to load layout preferences:", e), null;
     }
   }
-}, b = f("WidgetGrid"), D = class {
+}, b = f("WidgetGrid"), B = class {
   constructor(t) {
     this.container = null, this.saveTimer = null, this.statusElement = null, this.panelSchema = null, this.panelTabs = [], this.config = {
       apiEndpoint: t.apiEndpoint,
@@ -84,10 +84,10 @@ var N = class {
       }),
       onError: t.onError || ((e) => b.error("WidgetGrid error:", e))
     }, this.behaviors = {
-      dragDrop: t.behaviors?.dragDrop || new N(),
-      resize: t.behaviors?.resize || new z(),
-      visibility: t.behaviors?.visibility || new j(),
-      persistence: t.behaviors?.persistence || new B()
+      dragDrop: t.behaviors?.dragDrop || new C(),
+      resize: t.behaviors?.resize || new N(),
+      visibility: t.behaviors?.visibility || new z(),
+      persistence: t.behaviors?.persistence || new k()
     };
   }
   async init(t) {
@@ -99,9 +99,9 @@ var N = class {
     if (!Array.isArray(t?.areas) || !this.container) return;
     const e = Array.from(this.container.querySelectorAll("[data-widgets-grid][data-area-grid]")).map((r) => r.dataset.areaGrid || r.dataset.areaCode || "").filter((r) => !!r);
     if (e.length === 0) return;
-    const a = new Set(t.areas.map((r) => r?.code || r?.area_code || r?.id || "").filter((r) => typeof r == "string" && r.length > 0)), n = e.filter((r) => !a.has(r));
-    n.length > 0 && b.warn("Hydration mismatch: rendered area(s) missing from server state", {
-      missing: n,
+    const a = new Set(t.areas.map((r) => r?.code || r?.area_code || r?.id || "").filter((r) => typeof r == "string" && r.length > 0)), i = e.filter((r) => !a.has(r));
+    i.length > 0 && b.warn("Hydration mismatch: rendered area(s) missing from server state", {
+      missing: i,
       server: Array.from(a),
       dom: e
     });
@@ -150,15 +150,15 @@ var N = class {
       if (e) {
         const a = e.closest("[data-widget]");
         if (a) {
-          const n = this.normalizeSpan(a.dataset.span), r = this.behaviors.resize.toggleWidth(a, n, this.config.maxColumns) === this.config.maxColumns ? "Half Width" : "Full Width", i = Array.from(e.childNodes).find((s) => s.nodeType === Node.TEXT_NODE);
-          i && (i.textContent = r), this.saveLayout();
+          const i = this.normalizeSpan(a.dataset.span), r = this.behaviors.resize.toggleWidth(a, i, this.config.maxColumns) === this.config.maxColumns ? "Half Width" : "Full Width", n = Array.from(e.childNodes).find((s) => s.nodeType === Node.TEXT_NODE);
+          n && (n.textContent = r), this.saveLayout();
         }
       }
     }), this.container.querySelectorAll(this.config.selectors.resizeBtn).forEach((t) => {
       const e = t.closest("[data-widget]");
       if (e) {
-        const a = this.normalizeSpan(e.dataset.span) === this.config.maxColumns ? "Half Width" : "Full Width", n = Array.from(t.childNodes).find((r) => r.nodeType === Node.TEXT_NODE);
-        n && (n.textContent = a);
+        const a = this.normalizeSpan(e.dataset.span) === this.config.maxColumns ? "Half Width" : "Full Width", i = Array.from(t.childNodes).find((r) => r.nodeType === Node.TEXT_NODE);
+        i && (i.textContent = a);
       }
     }));
   }
@@ -180,23 +180,23 @@ var N = class {
     };
     if (!this.container) return t;
     this.container.querySelectorAll(this.config.selectors.areas).forEach((a) => {
-      const n = a.dataset.areaGrid || a.dataset.areaCode;
-      if (!n) return;
+      const i = a.dataset.areaGrid || a.dataset.areaCode;
+      if (!i) return;
       const r = Array.from(a.querySelectorAll('[data-widget]:not([data-hidden="true"])'));
-      t.area_order[n] = r.map((i) => i.dataset.widget), t.layout_rows[n] = this.serializeRows(r);
+      t.area_order[i] = r.map((n) => n.dataset.widget), t.layout_rows[i] = this.serializeRows(r);
     });
     const e = this.container.querySelectorAll('[data-widget][data-hidden="true"]');
     return t.hidden_widget_ids = Array.from(e).map((a) => a.dataset.widget), t;
   }
   serializeRows(t) {
     const e = [];
-    let a = [], n = 0;
+    let a = [], i = 0;
     return t.forEach((r) => {
-      const i = r.dataset.widget, s = this.normalizeSpan(r.dataset.span);
-      n + s > this.config.maxColumns && n > 0 && (e.push({ widgets: a }), a = [], n = 0), a.push({
-        id: i,
+      const n = r.dataset.widget, s = this.normalizeSpan(r.dataset.span);
+      i + s > this.config.maxColumns && i > 0 && (e.push({ widgets: a }), a = [], i = 0), a.push({
+        id: n,
         width: s
-      }), n += s, n >= this.config.maxColumns && (e.push({ widgets: a }), a = [], n = 0);
+      }), i += s, i >= this.config.maxColumns && (e.push({ widgets: a }), a = [], i = 0);
     }), a.length > 0 && e.push({ widgets: a }), e;
   }
   updateStatus(t) {
@@ -205,7 +205,7 @@ var N = class {
   destroy() {
     this.saveTimer !== null && clearTimeout(this.saveTimer), this.behaviors.dragDrop.disable();
   }
-}, L = {
+}, D = {
   "admin.widget.user_stats": "User Statistics",
   "admin.widget.activity_feed": "Recent Activity",
   "admin.widget.quick_actions": "Quick Actions",
@@ -220,31 +220,31 @@ var N = class {
   "admin.widget.pie_chart": "Pie Chart",
   "admin.widget.gauge_chart": "Gauge",
   "admin.widget.scatter_chart": "Scatter Chart"
-}, O = /* @__PURE__ */ new Set([
+}, L = /* @__PURE__ */ new Set([
   "admin.widget.bar_chart",
   "admin.widget.line_chart",
   "admin.widget.pie_chart",
   "admin.widget.gauge_chart",
   "admin.widget.scatter_chart"
 ]);
-function W(t) {
+function O(t) {
   return JSON.stringify(t).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
 }
-var I = class {
+var W = class {
   constructor(t) {
     this.activityActionLabels = t.activityActionLabels || {};
   }
   render(t, e) {
-    const a = e === "admin.dashboard.main" || e === "admin.dashboard.footer", n = this.normalizeSpan(t.metadata?.layout?.width ?? t.span), r = t.hidden || !1, i = t.data?.title || t.config?.title || T(t.definition, t) || this.getTitle(t.definition), s = t.id || t.definition || `widget-${Math.random().toString(36).substr(2, 9)}`, l = this.renderContent(t);
+    const a = e === "admin.dashboard.main" || e === "admin.dashboard.footer", i = this.normalizeSpan(t.metadata?.layout?.width ?? t.span), r = t.hidden || !1, n = t.data?.title || t.config?.title || A(t.definition, t) || this.getTitle(t.definition), s = t.id || t.definition || `widget-${Math.random().toString(36).substr(2, 9)}`, l = this.renderContent(t);
     let d = '<div class="widget__toolbar">';
     return d += '<button type="button" class="hide-widget">Toggle Hide</button>', a ? d += '<button type="button" class="resize-widget">Half Width</button>' : d += '<button type="button" class="resize-widget" disabled title="Resize only available in Main or Operations">Half Width</button>', d += "</div>", `
       <article class="widget"
                data-widget="${u(s)}"
-               data-span="${n}"
+               data-span="${i}"
                data-area-code="${u(e)}"
                data-resizable="${a}"
                ${r ? 'data-hidden="true"' : ""}
-               style="--span: ${n}">
+               style="--span: ${i}">
         ${d}
         <div class="widget__header mb-4">
           
@@ -254,7 +254,7 @@ var I = class {
         </svg>
       </button>
     
-          <h3 class="text-lg font-semibold text-gray-900">${o(i)}</h3>
+          <h3 class="text-lg font-semibold text-gray-900">${o(n)}</h3>
         </div>
         <div class="widget__content">
           ${l}
@@ -263,17 +263,17 @@ var I = class {
     `;
   }
   renderContent(t) {
-    const e = t.definition || "", a = t.data || {}, n = t.config || {}, r = C(e);
+    const e = t.definition || "", a = t.data || {}, i = t.config || {}, r = T(e);
     if (r) return r.render(t);
     if (e === "admin.widget.user_stats") {
-      const i = {
+      const n = {
         Total: a.total ?? 0,
         Active: a.active ?? 0,
         "New Today": a.new_today ?? 0
       };
-      return a.trend && (i.Trend = a.trend), `
+      return a.trend && (n.Trend = a.trend), `
         <div class="metrics">
-          ${Object.entries(i).map(([s, l]) => `
+          ${Object.entries(n).map(([s, l]) => `
             <div class="metric">
               <small>${s}</small>
               <span>${o(this.formatNumber(l))}</span>
@@ -283,7 +283,7 @@ var I = class {
       `;
     }
     if (e === "admin.widget.user_profile_overview") {
-      const i = a.values || {}, s = Object.entries(i);
+      const n = a.values || {}, s = Object.entries(n);
       return s.length === 0 ? '<p class="text-gray-500">No profile data to display</p>' : `
         <dl class="space-y-2">
           ${s.map(([l, d]) => `
@@ -296,7 +296,7 @@ var I = class {
       `;
     }
     if (e === "admin.widget.settings_overview") {
-      const i = a.values || {}, s = Object.entries(i);
+      const n = a.values || {}, s = Object.entries(n);
       return s.length === 0 ? '<p class="text-gray-500">No settings to display</p>' : `
         <dl class="space-y-2">
           ${s.map(([l, d]) => {
@@ -312,10 +312,10 @@ var I = class {
       `;
     }
     if (e === "admin.widget.activity_feed") {
-      const i = a.entries || [];
-      return i.length === 0 ? '<p class="text-gray-500">No recent activity</p>' : `
+      const n = a.entries || [];
+      return n.length === 0 ? '<p class="text-gray-500">No recent activity</p>' : `
         <ul class="space-y-3">
-          ${i.map((s) => {
+          ${n.map((s) => {
         const l = String(s?.actor || s?.metadata?.actor || "system").trim() || "system", d = String(s?.action || "").trim(), c = this.activityActionLabels?.[d] || d || "updated", g = String(s?.object || "").trim();
         return `
             <li class="py-3 border-b border-gray-100 last:border-b-0">
@@ -328,10 +328,10 @@ var I = class {
       `;
     }
     if (e === "admin.widget.quick_actions") {
-      const i = a.actions || [];
-      return i.length === 0 ? '<p class="text-gray-500">No quick actions configured</p>' : `
+      const n = a.actions || [];
+      return n.length === 0 ? '<p class="text-gray-500">No quick actions configured</p>' : `
         <div class="space-y-2">
-          ${i.map((s) => `
+          ${n.map((s) => `
             <a class="block p-3 border border-gray-200 rounded-lg hover:border-blue-200 hover:bg-blue-50/50 transition" href="${u(s.url || "#")}" target="_blank" rel="noreferrer">
               <div class="flex items-center justify-between gap-2">
                 <div class="font-semibold text-gray-900 text-sm">${o(s.label || "Action")}</div>
@@ -398,10 +398,10 @@ var I = class {
         </div>
       `;
     if (e === "admin.widget.notifications") {
-      const i = a.notifications || [];
-      return i.length === 0 ? '<p class="text-gray-500">No notifications</p>' : `
+      const n = a.notifications || [];
+      return n.length === 0 ? '<p class="text-gray-500">No notifications</p>' : `
         <ul class="space-y-3">
-          ${i.slice(0, 5).map((s) => `
+          ${n.slice(0, 5).map((s) => `
             <li class="py-3 border-b border-gray-100 last:border-b-0">
               <div class="flex items-start justify-between gap-3">
                 <div>
@@ -418,19 +418,19 @@ var I = class {
       `;
     }
     if (e === "admin.widget.translation_progress") {
-      const i = a.summary || {}, s = a.status_counts || {}, l = a.locale_counts || {}, d = Array.isArray(a.links) ? a.links : [], c = Number(i.overdue || 0), g = a.updated_at ? String(a.updated_at) : "", S = (h, m) => E(String(h || ""), { count: this.formatNumber(m) });
+      const n = a.summary || {}, s = a.status_counts || {}, l = a.locale_counts || {}, d = Array.isArray(a.links) ? a.links : [], c = Number(n.overdue || 0), g = a.updated_at ? String(a.updated_at) : "", $ = (h, m) => _(String(h || ""), { count: this.formatNumber(m) });
       return `
         <div class="grid grid-cols-3 gap-3 mb-4">
           <div class="bg-gray-50 rounded-lg p-3 text-center">
-            <div class="text-2xl font-bold text-gray-900">${o(this.formatNumber(i.total || 0))}</div>
+            <div class="text-2xl font-bold text-gray-900">${o(this.formatNumber(n.total || 0))}</div>
             <div class="text-xs text-gray-500 uppercase tracking-wide">Total</div>
           </div>
           <div class="bg-blue-50 rounded-lg p-3 text-center">
-            <div class="text-2xl font-bold text-blue-700">${o(this.formatNumber(i.active || 0))}</div>
+            <div class="text-2xl font-bold text-blue-700">${o(this.formatNumber(n.active || 0))}</div>
             <div class="text-xs text-blue-600 uppercase tracking-wide">Active</div>
           </div>
           <div class="bg-purple-50 rounded-lg p-3 text-center">
-            <div class="text-2xl font-bold text-purple-700">${o(this.formatNumber(i.review || 0))}</div>
+            <div class="text-2xl font-bold text-purple-700">${o(this.formatNumber(n.review || 0))}</div>
             <div class="text-xs text-purple-600 uppercase tracking-wide">Review</div>
           </div>
         </div>
@@ -443,7 +443,7 @@ var I = class {
             <div class="text-xs ${c > 0 ? "text-red-600" : "text-gray-500"} uppercase tracking-wide">Overdue</div>
           </div>
           <div class="bg-green-50 rounded-lg p-2 text-center">
-            <div class="text-lg font-bold text-green-700">${o(this.formatNumber(i.approved || 0))}</div>
+            <div class="text-lg font-bold text-green-700">${o(this.formatNumber(n.approved || 0))}</div>
             <div class="text-xs text-green-600 uppercase tracking-wide">Approved</div>
           </div>
         </div>
@@ -452,7 +452,7 @@ var I = class {
           <div class="mb-4 pt-3 border-t border-gray-100">
             <div class="text-xs text-gray-500 uppercase tracking-wide mb-2">By Status</div>
             <div class="flex flex-wrap gap-2">
-              ${Object.entries(s).map(([h, m]) => S(h, m)).join("")}
+              ${Object.entries(s).map(([h, m]) => $(h, m)).join("")}
             </div>
           </div>
         ` : ""}
@@ -495,11 +495,11 @@ var I = class {
         ` : ""}
       `;
     }
-    if (O.has(e)) {
-      const i = a.subtitle || n.subtitle || "", s = String(a.theme || "westeros"), l = String(a.chart_assets_host || "/dashboard/assets/echarts/"), d = a.chart_options ? W(a.chart_options) : "", c = u(`chart-${t.id || t.definition || Math.random().toString(36).slice(2, 10)}`);
+    if (L.has(e)) {
+      const n = a.subtitle || i.subtitle || "", s = String(a.theme || "westeros"), l = String(a.chart_assets_host || "/dashboard/assets/echarts/"), d = a.chart_options ? O(a.chart_options) : "", c = u(`chart-${t.id || t.definition || Math.random().toString(36).slice(2, 10)}`);
       return `
         <div>
-          ${i ? `<p class="text-sm text-gray-500 mb-3">${o(i)}</p>` : ""}
+          ${n ? `<p class="text-sm text-gray-500 mb-3">${o(n)}</p>` : ""}
           ${d ? `
             <div class="chart-container" data-echart-widget data-chart-id="${c}" data-chart-theme="${u(s)}" data-chart-assets-host="${u(l)}">
               <div id="${c}" class="w-full" style="height: 360px;"></div>
@@ -513,7 +513,7 @@ var I = class {
     return `<pre class="text-xs text-gray-600 overflow-auto">${o(JSON.stringify(a, null, 2))}</pre>`;
   }
   getTitle(t) {
-    return L[t] || t;
+    return D[t] || t;
   }
   formatNumber(t) {
     return typeof t == "number" ? t.toLocaleString() : String(t);
@@ -523,15 +523,15 @@ var I = class {
     return !Number.isFinite(e) || e < 1 || e > 12 ? 12 : e;
   }
 }, p = f("AdminDashboard"), v = /* @__PURE__ */ new Map(), y = /* @__PURE__ */ new WeakMap();
-async function R(t) {
-  const e = new I(t), a = t.apiBasePath ? `${t.apiBasePath}/dashboard` : `${t.basePath}/api/dashboard`, n = document.getElementById("dashboard-export");
-  n && n.addEventListener("click", () => window.open(a));
-  const r = H((await (await fetch(a)).json()).widgets || []);
-  for (const [i, s] of Object.entries(r)) {
-    const l = document.querySelector(`[data-area-grid="${i}"]`);
-    l && (l.innerHTML = s.map((d) => e.render(d, i)).join(""));
+async function I(t) {
+  const e = new W(t), a = t.apiBasePath ? `${t.apiBasePath}/dashboard` : `${t.basePath}/api/dashboard`, i = document.getElementById("dashboard-export");
+  i && i.addEventListener("click", () => window.open(a));
+  const r = R((await (await fetch(a)).json()).widgets || []);
+  for (const [n, s] of Object.entries(r)) {
+    const l = document.querySelector(`[data-area-grid="${n}"]`);
+    l && (l.innerHTML = s.map((d) => e.render(d, n)).join(""));
   }
-  await x(), await new D({
+  await G(), await new B({
     apiEndpoint: a,
     preferencesEndpoint: `${a}/preferences`,
     areas: [
@@ -543,53 +543,59 @@ async function R(t) {
       hideBtn: ".hide-widget",
       resizeBtn: ".resize-widget"
     },
-    onSave: (i) => {
-      p.debug("Layout saved:", i);
+    onSave: (n) => {
+      p.debug("Layout saved:", n);
     },
-    onError: (i) => {
-      p.error("Widget grid error:", i);
+    onError: (n) => {
+      p.error("Widget grid error:", n);
       const s = document.getElementById("save-status");
       s && (s.textContent = "Failed to save layout");
     }
-  }).init(), await x();
+  }).init();
 }
-function H(t) {
+function R(t) {
   return t.reduce((e, a) => {
-    const n = a.area || "admin.dashboard.main";
-    return e[n] || (e[n] = []), e[n].push(a), e;
+    const i = a.area || "admin.dashboard.main";
+    return e[i] || (e[i] = []), e[i].push(a), e;
   }, {});
 }
-function $(t) {
+function x(t) {
   const e = (t || "").trim();
   return e ? e.endsWith("/") ? e : `${e}/` : "/dashboard/assets/echarts/";
 }
 function w(t) {
   if (!t) return Promise.resolve();
   if (v.has(t)) return v.get(t);
-  if (document.querySelector(`script[src="${t}"]`)) {
+  if (Array.from(document.scripts).find((a) => a.getAttribute("src") === t)) {
     const a = Promise.resolve();
     return v.set(t, a), a;
   }
-  const e = new Promise((a, n) => {
+  const e = new Promise((a, i) => {
     const r = document.createElement("script");
-    r.src = t, r.async = !0, r.onload = () => a(), r.onerror = () => n(/* @__PURE__ */ new Error(`Failed to load chart asset: ${t}`)), document.head.appendChild(r);
+    r.src = t, r.async = !0, r.onload = () => a(), r.onerror = () => {
+      v.delete(t), r.remove(), i(/* @__PURE__ */ new Error(`Failed to load chart asset: ${t}`));
+    }, document.head.appendChild(r);
   });
   return v.set(t, e), e;
 }
-var P = /* @__PURE__ */ new Set([
+var H = /* @__PURE__ */ new Set([
   "default",
   "light",
   "dark"
 ]);
-function q(t, e) {
+function P(t, e) {
   const a = (t || "").trim();
-  return !a || P.has(a) ? "" : `${$(e)}themes/${a}.js`;
+  return !a || H.has(a) ? "" : `${x(e)}themes/${a}.js`;
 }
-async function M(t, e) {
-  const a = $(e);
-  await w(`${a}echarts.min.js`), await w(q(t, a));
+async function q(t, e) {
+  const a = x(e);
+  if (!window.echarts) {
+    const i = document.querySelector('meta[name="admin-echarts-src"]')?.content.trim();
+    await w(i || `${a}echarts.min.js`);
+  }
+  await w(P(t, a));
 }
-function F(t) {
+function M(t) {
   const e = t.querySelector("script[data-chart-options]");
   if (!e?.textContent) return null;
   try {
@@ -598,11 +604,11 @@ function F(t) {
     return p.error("[admin-dashboard] Failed to parse chart options", a), null;
   }
 }
-function G(t) {
-  const e = (t.dataset.chartId || "").trim(), a = (t.dataset.chartTheme || "westeros").trim(), n = F(t), r = e ? document.getElementById(e) : null, i = window.echarts;
-  if (!r || !n || !i) return;
-  const s = i.getInstanceByDom(r) || i.init(r, a, { renderer: "canvas" });
-  if (s.setOption(n, !0), !y.has(t) && window.ResizeObserver) {
+function F(t) {
+  const e = (t.dataset.chartId || "").trim(), a = (t.dataset.chartTheme || "westeros").trim(), i = M(t), r = e ? document.getElementById(e) : null, n = window.echarts;
+  if (!r || !i || !n) return;
+  const s = n.getInstanceByDom(r) || n.init(r, a, { renderer: "canvas" });
+  if (s.setOption(i, !0), !y.has(t) && window.ResizeObserver) {
     const l = new ResizeObserver(() => {
       try {
         s.resize();
@@ -613,12 +619,12 @@ function G(t) {
     l.observe(r), y.set(t, l);
   }
 }
-async function x() {
+async function G() {
   const t = Array.from(document.querySelectorAll("[data-echart-widget]"));
   for (const e of t) {
-    const a = (e.dataset.chartTheme || "westeros").trim(), n = e.dataset.chartAssetsHost || "";
+    const a = (e.dataset.chartTheme || "westeros").trim(), i = e.dataset.chartAssetsHost || "";
     try {
-      await M(a, n), G(e);
+      await q(a, i), F(e);
     } catch (r) {
       p.error("[admin-dashboard] Failed to hydrate chart widget", r);
     }
@@ -631,7 +637,7 @@ function Y() {
     return;
   }
   try {
-    R(JSON.parse(t.textContent)).catch((e) => {
+    I(JSON.parse(t.textContent)).catch((e) => {
       p.error("[admin-dashboard] Failed to initialize:", e);
     });
   } catch (e) {
@@ -639,16 +645,17 @@ function Y() {
   }
 }
 export {
-  N as DefaultDragDropBehavior,
-  B as DefaultPersistenceBehavior,
-  z as DefaultResizeBehavior,
-  j as DefaultVisibilityBehavior,
-  D as WidgetGrid,
-  I as WidgetRenderer,
+  C as DefaultDragDropBehavior,
+  k as DefaultPersistenceBehavior,
+  N as DefaultResizeBehavior,
+  z as DefaultVisibilityBehavior,
+  B as WidgetGrid,
+  W as WidgetRenderer,
   Y as bootstrapAdminDashboard,
-  q as echartsThemeScriptURL,
-  R as initAdminDashboard,
-  F as parseChartOptions
+  P as echartsThemeScriptURL,
+  G as hydrateCharts,
+  I as initAdminDashboard,
+  M as parseChartOptions
 };
 
 //# sourceMappingURL=index.js.map

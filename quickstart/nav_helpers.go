@@ -139,7 +139,7 @@ func WithNavPlacements(ctx router.ViewContext, adm *admin.Admin, cfg admin.Confi
 	}
 	rawSession := ApplyScopeDefaultsToSession(BuildSessionUser(reqCtx), cfg)
 	scopeData := featureScopeFromSession(rawSession)
-	session := FilterSessionUser(rawSession, adm.FeatureGate())
+	session := filterSessionUser(reqCtx, rawSession, adm.FeatureGate())
 	sessionView := session.ToViewContext()
 	if sessionView["avatar_url"] == "" && !cfg.SidebarUseInitialsAvatar {
 		sessionView["avatar_url"] = path.Join(basePath, "assets", "avatar-default.svg")

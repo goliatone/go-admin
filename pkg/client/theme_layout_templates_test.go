@@ -41,6 +41,11 @@ func TestAdminAndAuthLayoutsDefaultToPackagedDocumentDependencies(t *testing.T) 
 		"layout.html":       adminLayout,
 		"login-layout.html": loginLayout,
 	} {
+		assertContainsAll(t, template,
+			"third-party/iconoir/shell.css",
+			"third-party/iconoir/loader.js",
+			`<noscript><link rel="stylesheet" href="{{ asset_base_path }}/assets/dist/third-party/iconoir/iconoir.css"></noscript>`,
+		)
 		for _, publicHost := range []string{"cdn.jsdelivr.net", "go-echarts.github.io"} {
 			if strings.Contains(template, publicHost) {
 				t.Fatalf("%s still hard-depends on %s", name, publicHost)

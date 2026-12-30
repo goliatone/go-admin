@@ -67,7 +67,6 @@ export async function initAdminDashboard(config: AdminDashboardConfig): Promise<
   });
 
   await grid.init();
-  await hydrateCharts();
 }
 
 /**
@@ -99,7 +98,7 @@ function ensureScript(src: string): Promise<void> {
   if (chartScriptCache.has(src)) {
     return chartScriptCache.get(src)!;
   }
-  const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
+  const existing = Array.from(document.scripts).find(script => script.getAttribute('src') === src);
   if (existing) {
     const done = Promise.resolve();
     chartScriptCache.set(src, done);
@@ -110,7 +109,11 @@ function ensureScript(src: string): Promise<void> {
     script.src = src;
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error(`Failed to load chart asset: ${src}`));
+    script.onerror = () => {
+      chartScriptCache.delete(src);
+      script.remove();
+      reject(new Error(`Failed to load chart asset: ${src}`));
+    };
     document.head.appendChild(script);
   });
   chartScriptCache.set(src, pending);
@@ -139,7 +142,10 @@ export function echartsThemeScriptURL(theme: string, assetsHost: string): string
 
 async function ensureEChartsAssets(theme: string, assetsHost: string): Promise<void> {
   const host = normalizeChartAssetsHost(assetsHost);
-  await ensureScript(`${host}echarts.min.js`);
+  if (!(window as any).echarts) {
+    const configured = document.querySelector<HTMLMetaElement>('meta[name="admin-echarts-src"]')?.content.trim();
+    await ensureScript(configured || `${host}echarts.min.js`);
+  }
   await ensureScript(echartsThemeScriptURL(theme, host));
 }
 
@@ -185,7 +191,7 @@ function mountChart(container: HTMLElement): void {
   }
 }
 
-async function hydrateCharts(): Promise<void> {
+export async function hydrateCharts(): Promise<void> {
   const containers = Array.from(document.querySelectorAll<HTMLElement>('[data-echart-widget]'));
   for (const container of containers) {
     const theme = (container.dataset.chartTheme || 'westeros').trim();

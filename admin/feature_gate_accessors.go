@@ -42,10 +42,14 @@ func (a *Admin) PanelAPIAvailable(panelName string) bool {
 // PreferencesAPIAvailable reports whether the Preferences service is enabled
 // and its panel routes were successfully mounted.
 func (a *Admin) PreferencesAPIAvailable() bool {
+	return a.preferencesAPIAvailable(context.Background())
+}
+
+func (a *Admin) preferencesAPIAvailable(ctx context.Context) bool {
 	if a == nil ||
 		a.preferences == nil ||
 		a.registry == nil ||
-		!featureEnabled(a.featureGate, FeaturePreferences) {
+		!systemFeatureEnabled(ctx, a.featureGate, FeaturePreferences) {
 		return false
 	}
 	if !a.PanelAPIAvailable(preferencesModuleID) {
@@ -67,7 +71,7 @@ type PreferencesAPICapabilities struct {
 // capabilities using the same configured permissions as the Preferences panel.
 func (a *Admin) PreferencesAPICapabilities(ctx context.Context) PreferencesAPICapabilities {
 	capabilities := PreferencesAPICapabilities{
-		Available: a.PreferencesAPIAvailable(),
+		Available: a.preferencesAPIAvailable(ctx),
 	}
 	if !capabilities.Available {
 		return capabilities
@@ -91,13 +95,14 @@ func (a *Admin) PreferencesAPIRequestCapabilities(ctx context.Context) (readable
 
 // ActivityReadEnabled reports whether the activity read API is both enabled and wired.
 func (a *Admin) ActivityReadEnabled() bool {
-	if a == nil {
-		return false
-	}
-	if !a.ActivityFeatureEnabled() {
-		return false
-	}
-	return a.activityFeed != nil
+	_, readable := a.ActivityCapabilities(context.Background())
+	return readable
+}
+
+// ActivityCapabilities returns the system feature state and read API availability.
+func (a *Admin) ActivityCapabilities(ctx context.Context) (enabled, readable bool) {
+	enabled = a != nil && systemFeatureEnabled(ctx, a.featureGate, FeatureActivity)
+	return enabled, enabled && a.activityFeed != nil
 }
 
 // UserImportEnabled reports whether the users bulk-import backend is wired.

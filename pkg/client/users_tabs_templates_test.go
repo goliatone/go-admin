@@ -170,8 +170,8 @@ func TestDashboardChartThemeScriptsSkipRuntimeThemes(t *testing.T) {
 	)
 	template := mustReadEmbeddedTemplate(t, "dashboard_ssr.html")
 	assertContainsAll(t, template,
-		`import { WidgetGrid, echartsThemeScriptURL } from`,
-		`await ensureScript(echartsThemeScriptURL(theme, host));`,
+		`import { WidgetGrid, hydrateCharts } from`,
+		`await hydrateCharts();`,
 	)
 	for name, content := range map[string]string{"admin-dashboard.ts": source, "dashboard_ssr.html": template} {
 		if strings.Contains(content, "themes/${theme}.js") {
@@ -181,8 +181,8 @@ func TestDashboardChartThemeScriptsSkipRuntimeThemes(t *testing.T) {
 	// The template imports the helper from the built bundle; a stale dist would
 	// fail that import and stop the whole dashboard module.
 	bundle := mustReadClientSourceFile(t, filepath.Join("assets", "dist", "dashboard", "index.js"))
-	if !strings.Contains(bundle, "as echartsThemeScriptURL") {
-		t.Fatalf("dist/dashboard/index.js must export echartsThemeScriptURL; rebuild the client assets")
+	if !strings.Contains(bundle, "as hydrateCharts") || !strings.Contains(bundle, "as echartsThemeScriptURL") {
+		t.Fatalf("dist/dashboard/index.js must export hydrateCharts and echartsThemeScriptURL; rebuild the client assets")
 	}
 }
 

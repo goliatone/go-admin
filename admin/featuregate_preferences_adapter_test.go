@@ -85,11 +85,38 @@ func TestPreferencesStoreAdapterLoadAppliesKeysAndPrefix(t *testing.T) {
 	}
 }
 
+func TestPreferencesStoreAdapterReusesSystemLayerPerRequest(t *testing.T) {
+	store := &stubPreferencesStore{resolveErr: errors.New("retry")}
+	adapter := NewPreferencesStoreAdapter(store)
+	ref := state.Ref{Domain: "feature_flags", Scope: opts.NewScope("system", 10)}
+	ctx := WithResolvedPermissionsCache(context.Background())
+	if _, _, _, err := adapter.Load(ctx, ref); err == nil {
+		t.Fatal("missing load error")
+	}
+	store.resolveErr = nil
+	store.snapshot.Effective = map[string]any{"feature_flags.cms": true}
+	for range 3 {
+		flags, _, _, err := adapter.Load(ctx, ref)
+		if err != nil || flags["cms"] != true {
+			t.Fatalf("flags %v, err %v", flags, err)
+		}
+		flags["cms"] = false
+	}
+	if len(store.resolveInputs) != 2 {
+		t.Fatalf("expected one failed and one successful read, got %d", len(store.resolveInputs))
+	}
+	store.snapshot.Effective["feature_flags.cms"] = false
+	fresh := WithResolvedPermissionsCache(context.Background())
+	if flags, _, _, err := adapter.Load(fresh, ref); err != nil || flags["cms"] != false {
+		t.Fatalf("new request %v, err %v", flags, err)
+	}
+}
+
 func TestPreferencesStoreAdapterSavePersistsAndDeletes(t *testing.T) {
 	store := NewInMemoryPreferencesStore()
 	adapter := NewPreferencesStoreAdapter(store)
 	ref := state.Ref{Domain: "feature_flags", Scope: opts.NewScope("system", 10)}
-	ctx := context.Background()
+	ctx := WithResolvedPermissionsCache(context.Background())
 
 	first := map[string]any{
 		"users": map[string]any{

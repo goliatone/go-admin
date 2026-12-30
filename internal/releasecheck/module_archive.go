@@ -26,6 +26,8 @@ var RequiredClientArchivePaths = []string{
 	"pkg/client/assets/dist/debug/toolbar-bootstrap.js",
 	"pkg/client/assets/dist/styles/debug.css",
 	"pkg/client/assets/dist/third-party/iconoir/iconoir.css",
+	"pkg/client/assets/dist/third-party/iconoir/shell.css",
+	"pkg/client/assets/dist/third-party/iconoir/loader.js",
 	"pkg/client/assets/dist/third-party/iconoir/LICENSE",
 	"pkg/client/assets/dist/third-party/simple-datatables/style.css",
 	"pkg/client/assets/dist/third-party/simple-datatables/LICENSE",
