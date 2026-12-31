@@ -1,10 +1,81 @@
 # Changelog
 
+# [0.149.1](https://github.com/goliatone/go-admin/compare/v0.149.0...v0.149.1) - (2026-12-31)
+
+## <!-- 1 -->🐛 Bug Fixes
+
+- Bug fixes and optimizations ([4962208](https://github.com/goliatone/go-admin/commit/49622086cd4d3eacbf251ca36d55dc3d22ddfdf3))  - (goliatone)
+- Optimize assets and queries ([a310e88](https://github.com/goliatone/go-admin/commit/a310e88b96979dfcd7da4ebd762da8379905c04f))  - (goliatone)
+
+## <!-- 17 -->➖ Remove
+
+- Remove unused feature flag error bindings and their ESLint exceptions
+
+Keep load and update failure handling intact and regenerate the distributed client and source map. ([40ce3ac](https://github.com/goliatone/go-admin/commit/40ce3acf79baa7a9a6d480f8eb87fa6f75b874be))  - (goliatone)
+
+## <!-- 26 -->🔄 Update
+
+- Update Go dependencies to resolve reachable security advisories
+
+Upgrade x/net and kin-openapi in all three modules. Pin patched gobwas/ws in Quickstart and examples, and OpenTelemetry trace in examples for the additional paths reported by govulncheck. ([780e6cf](https://github.com/goliatone/go-admin/commit/780e6cf58e32a06c13170afbcb9a2ff0fb027f2b))  - (goliatone)
+
+## <!-- 29 -->👷 CI/CD
+
+- Check Fiber hosting capabilities and verify stream and listener cleanup
+
+Use context-aware networking and close test resources explicitly through drain, startup and permission checks. ([5dca261](https://github.com/goliatone/go-admin/commit/5dca261dd6537ff824592e00d5e54f76b92f3c98))  - (goliatone)
+
+## <!-- 30 -->📝 Other
+
+- Validate RPC fixture payloads and propagate shutdown failures
+
+Check response shapes, preserve the public RPC field names, and verify startup error identity and response cleanup across the Quickstart transports and example CLI. ([e2c7a32](https://github.com/goliatone/go-admin/commit/e2c7a322b1b3ffb048e7398efdfa2adf5c2027af))  - (goliatone)
+- Isolate editorial form parsing, update actions and redirect handling
+
+Check schema and navigation value types, preserve locale and update intent rules, and extract the shell fixture’s website handler. ([7d990b2](https://github.com/goliatone/go-admin/commit/7d990b2495ed40f4c41efa142c02742e1245ba77))  - (goliatone)
+- Confine Quickstart publishing attempts and protect ZIP downloads
+
+Use one rooted directory for lock and receipt operations. Check cleanup errors, preserve the binary attachment headers and cover symlink escapes. Separate authorization, draft planning and preview validation. ([e038691](https://github.com/goliatone/go-admin/commit/e038691314820d7149283a2e6a14acf414f92c37))  - (goliatone)
+- Split publisher validation and surface activation and seal cleanup errors
+
+Separate ZIP member bounds, publication policy, link checks and activation history checks. Preserve the raw ZIP date for deterministic replay and verify cleanup in tests. ([ee654bb](https://github.com/goliatone/go-admin/commit/ee654bbb09431ddeaa3ce98fb017159e93536773))  - (goliatone)
+- Separate admin RPC readiness checks and validate cached preference reads
+
+Keep route and permission diagnostics independent, check dispatch payloads and preserve request-scoped cache failure handling. Verify the original camelCase inputs in typed RPC tests. ([d5a99ea](https://github.com/goliatone/go-admin/commit/d5a99ea0c5c33a056b8345203e8aeed00dd1400d))  - (goliatone)
+- Confine site publisher file access and bound archive member sizes
+
+Open files relative to the publisher directories, verify file identity before reading and check ZIP lengths before signed conversion. Propagate lock cleanup errors and test the allowed directory boundary. ([92d77a4](https://github.com/goliatone/go-admin/commit/92d77a4c24bbc8324fb5c5d1e39fad1bb6097f65))  - (goliatone)
+- Bound locale form requests with the integration test timeout
+
+Allow cold template rendering under load while keeping Fiber timeout failures and all locale assertions enabled. ([90f2749](https://github.com/goliatone/go-admin/commit/90f2749beded050c17536e88e7299ce9b908c8ca))  - (goliatone)
+- Include the required Iconoir shell and loader in the release isolation fixture ([3f7e636](https://github.com/goliatone/go-admin/commit/3f7e636357e9c0215c11b49b85fc73b00653b644))  - (goliatone)
+- Recheck tracked release inputs with the same status probe used at preflight
+
+Report the captured paths on drift and distinguish status failures from edits. Keep the independent HEAD and index checks. ([e4cae7f](https://github.com/goliatone/go-admin/commit/e4cae7ff37fba44d716ac3abd959474ffb903b7c))  - (goliatone)
+- Enforce feature flag permissions and isolate scoped overrides
+
+Resolve parent and dotted keys independently, distinguish inherited values and surface storage failures. Bind editor writes to a verified scope and lock controls through updates. Include the rebuilt client and regression coverage. ([1b186c9](https://github.com/goliatone/go-admin/commit/1b186c947e92ea04f9223e7cb633376b28d3747a))  - (goliatone)
+- Refresh console fixtures for deferred chart and icon loading ([6f9a16b](https://github.com/goliatone/go-admin/commit/6f9a16b4d8c3cd4fd3c9b50fff0d09e931785ab3))  - (goliatone)
+- Show unavailable dashboard widgets when providers return no data ([b2e9005](https://github.com/goliatone/go-admin/commit/b2e90051c859525c2d398505c486a87673966d5f))  - (goliatone)
+- Authorize dashboard reads, count scoped activity and load only layout preferences ([8336c67](https://github.com/goliatone/go-admin/commit/8336c67212a8634d47a32771c60773c0748336e1))  - (goliatone)
+
+## <!-- 7 -->⚙️ Miscellaneous Tasks
+
+- Update release ([79e463b](https://github.com/goliatone/go-admin/commit/79e463b974dccaf4bf7f8b5f853f811100d3283c))  - (goliatone)
+- Update deps ([cf77b85](https://github.com/goliatone/go-admin/commit/cf77b85533ab2ec9a3c0d286351af73a772997b5))  - (goliatone)
+
 # [0.149.0](https://github.com/goliatone/go-admin/compare/v0.148.0...v0.149.0) - (2026-12-29)
+
+
+New minor release: v0.149.0
 
 ## <!-- 1 -->🐛 Bug Fixes
 
 - Use go-cms v0.63.0 for complete publishing inventories ([08a44f8](https://github.com/goliatone/go-admin/commit/08a44f84720ff19d8431ad74c6f321c191555a21))  - (goliatone)
+
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.149.0 ([3f736ec](https://github.com/goliatone/go-admin/commit/3f736eca02490f9169834c624efd0a8ded029d57))  - (goliatone)
 
 # [0.148.0](https://github.com/goliatone/go-admin/compare/v0.147.0...v0.148.0) - (2026-12-29)
 
