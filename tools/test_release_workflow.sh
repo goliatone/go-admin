@@ -113,6 +113,7 @@ function test_release_source_isolation {
     printf '0.1.0\n' > "${source_fixture}/.version"
     for asset in console/index.js styles/console.css debug/index.js debug/toolbar-bootstrap.js \
         styles/debug.css third-party/iconoir/iconoir.css third-party/iconoir/LICENSE \
+        third-party/iconoir/shell.css third-party/iconoir/loader.js \
         third-party/simple-datatables/style.css third-party/simple-datatables/LICENSE \
         third-party/echarts/echarts.min.js third-party/echarts/LICENSE third-party/echarts/NOTICE; do
         mkdir -p "${source_fixture}/pkg/client/assets/dist/$(dirname "${asset}")"
