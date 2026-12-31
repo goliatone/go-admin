@@ -119,15 +119,22 @@ export class WidgetRenderer {
     const applicationRenderer = resolveApplicationWidgetRenderer<Widget>(def);
     if (applicationRenderer) return applicationRenderer.render(widget);
 
+    // The dashboard service can return a successful page with one failed
+    // provider. A missing payload is different from an empty collection.
+    if (['admin.widget.notifications', 'admin.widget.activity_feed', 'admin.widget.user_stats'].includes(def)
+        && Object.keys(data).length === 0) {
+      return '<p role="status">Widget unavailable. Reload to try again.</p>';
+    }
+
     // User stats widget
     if (def === 'admin.widget.user_stats') {
       const values: Record<string, unknown> = data.metric && data.value != null
         ? { [String(data.title || data.metric)]: data.value }
         : {
-        Total: data.total ?? 0,
-        Active: data.active ?? 0,
-        'New Today': data.new_today ?? 0,
-      };
+            Total: data.total ?? 0,
+            Active: data.active ?? 0,
+            'New Today': data.new_today ?? 0,
+          };
       if (data.trend) {
         values.Trend = data.trend;
       }

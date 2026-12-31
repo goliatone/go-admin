@@ -1,4 +1,7 @@
 {% if widget.definition == "admin.widget.user_stats" %}
+  {% if not widget.data %}
+    <p role="status">Widget unavailable. Reload to try again.</p>
+  {% else %}
   <div class="metrics">
     {% if widget.data.metric %}
     <div class="metric">
@@ -26,6 +29,7 @@
       </div>
     {% endif %}
   </div>
+  {% endif %}
 {% elif widget.definition == "admin.widget.settings_overview" %}
   {% set values = widget.data.values %}
   {% if values %}
@@ -58,6 +62,9 @@
     <p class="text-gray-500">No profile data to display</p>
   {% endif %}
 {% elif widget.definition == "admin.widget.activity_feed" or widget.definition == "admin.widget.user_activity_feed" %}
+  {% if not widget.data %}
+    <p role="status">Widget unavailable. Reload to try again.</p>
+  {% else %}
   {% set entries = widget.data.entries %}
   {% if entries %}
     <ul class="space-y-3">
@@ -71,6 +78,7 @@
     </ul>
   {% else %}
     <p class="text-gray-500">No recent activity</p>
+  {% endif %}
   {% endif %}
 {% elif widget.definition == "admin.widget.system_health" %}
   <div class="space-y-2 text-sm">
@@ -146,6 +154,9 @@
     </div>
   </div>
 {% elif widget.definition == "admin.widget.notifications" %}
+  {% if not widget.data %}
+    <p role="status">Widget unavailable. Reload to try again.</p>
+  {% else %}
   {% set notifications = widget.data.notifications %}
   {% if notifications and notifications|length > 0 %}
     <ul class="space-y-3">
@@ -165,6 +176,7 @@
     </ul>
   {% else %}
     <p class="text-gray-500">No notifications</p>
+  {% endif %}
   {% endif %}
 {% elif widget.definition == "admin.widget.chart_sample" %}
   {% if widget.data.disabled %}

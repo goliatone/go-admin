@@ -159,3 +159,16 @@ test('widget text fields render as text', () => {
     assert.ok(container.textContent.includes('<img src=x onerror=alert(1)>'), definition);
   }
 });
+
+test('provider failures, empty results and a zero metric stay distinct', () => {
+  const renderer = new WidgetRenderer({ basePath: '/admin' });
+  for (const name of ['activity_feed', 'notifications', 'user_stats']) {
+    const definition = 'admin.widget.' + name;
+    assert.match(renderer.renderContent({ definition }), /Widget unavailable/);
+    assert.match(renderer.renderContent({ definition, data: {} }), /Widget unavailable/);
+  }
+  assert.match(renderer.renderContent({ definition: 'admin.widget.activity_feed', data: { entries: [] } }), /No recent activity/);
+  const stat = value => renderer.renderContent({ definition: 'admin.widget.user_stats', data: { metric: 'activity', value } });
+  assert.match(stat(0), /<span>0<\/span>/);
+  assert.match(stat(17), /<span>17<\/span>/);
+});
