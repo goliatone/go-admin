@@ -78,13 +78,14 @@ type ActivityRecordLister interface {
 type ActivityFeed struct {
 	mu      sync.Mutex
 	nextID  int
+	oldest  int
 	entries []ActivityEntry
 	limit   int
 }
 
-// NewActivityFeed constructs a feed.
+// NewActivityFeed retains the latest 1,000 entries by default.
 func NewActivityFeed(opts ...func(*ActivityFeed)) *ActivityFeed {
-	feed := &ActivityFeed{nextID: 1}
+	feed := &ActivityFeed{nextID: 1, limit: 1000}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(feed)
@@ -96,7 +97,7 @@ func NewActivityFeed(opts ...func(*ActivityFeed)) *ActivityFeed {
 // WithActivityRetention caps the number of stored entries (0 = unlimited).
 func WithActivityRetention(limit int) func(*ActivityFeed) {
 	return func(f *ActivityFeed) {
-		if limit > 0 {
+		if limit >= 0 {
 			f.limit = limit
 		}
 	}
@@ -114,9 +115,11 @@ func (f *ActivityFeed) Record(ctx context.Context, entry ActivityEntry) error {
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = time.Now()
 	}
-	f.entries = append([]ActivityEntry{entry}, f.entries...)
-	if f.limit > 0 && len(f.entries) > f.limit {
-		f.entries = f.entries[:f.limit]
+	if f.limit > 0 && len(f.entries) == f.limit {
+		f.entries[f.oldest] = entry
+		f.oldest = (f.oldest + 1) % f.limit
+	} else {
+		f.entries = append(f.entries, entry)
 	}
 	return nil
 }
@@ -126,12 +129,17 @@ func (f *ActivityFeed) List(ctx context.Context, limit int, filters ...ActivityF
 	_ = ctx
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	filtered := filterEntries(f.entries, filters)
-	if limit <= 0 || limit > len(filtered) {
-		limit = len(filtered)
+	n := len(f.entries)
+	if limit <= 0 || limit > n {
+		limit = n
 	}
-	out := make([]ActivityEntry, limit)
-	copy(out, filtered[:limit])
+	out := make([]ActivityEntry, 0, limit)
+	for i := 0; i < n && len(out) < limit; i++ {
+		entry := f.entries[(f.oldest+n-i-1)%n]
+		if matchesFilters(entry, filters) {
+			out = append(out, entry)
+		}
+	}
 	return out, nil
 }
 
@@ -267,20 +275,6 @@ func (s *enrichedActivitySink) List(ctx context.Context, limit int, filters ...A
 		return nil, nil
 	}
 	return s.sink.List(ctx, limit, filters...)
-}
-
-func filterEntries(entries []ActivityEntry, filters []ActivityFilter) []ActivityEntry {
-	if len(filters) == 0 {
-		return entries
-	}
-	out := []ActivityEntry{}
-	for _, entry := range entries {
-		if !matchesFilters(entry, filters) {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return out
 }
 
 func matchesFilters(entry ActivityEntry, filters []ActivityFilter) bool {

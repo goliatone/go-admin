@@ -434,7 +434,7 @@ func (a *Admin) registerDebugDashboardRoutes() error {
 	if err := a.ensureDashboard(context.Background()); err != nil {
 		return err
 	}
-	if a.dash == nil || a.dash.runtime == nil {
+	if a.dashboardRuntime() == nil {
 		return nil
 	}
 	basePath, routes := debugDashboardRouteConfig(a, cfg)
@@ -479,6 +479,7 @@ func registerDebugDashboardRouter[T any](
 	controller *dashcmp.Controller,
 	assetRegistration dashboardrouter.AssetRegistrationMode,
 ) error {
+	runtime := admin.dashboardRuntime()
 	group := rt.Group(basePath)
 	if access != nil {
 		group.Use(access)
@@ -487,7 +488,7 @@ func registerDebugDashboardRouter[T any](
 		Router:            group,
 		AssetRouter:       rt,
 		Controller:        controller,
-		API:               admin.dash.runtime.API,
+		API:               runtime.API,
 		Broadcast:         nil,
 		ViewerResolver:    viewerResolver,
 		BasePath:          "/",
@@ -496,7 +497,7 @@ func registerDebugDashboardRouter[T any](
 	}); err != nil {
 		return err
 	}
-	registerDebugDashboardWebSocket(group, routes.WebSocket, admin.dash.runtime.Broadcast, authHandler, admin, admin.debugCollector.config)
+	registerDebugDashboardWebSocket(group, routes.WebSocket, runtime.Broadcast, authHandler, admin, admin.debugCollector.config)
 	return nil
 }
 
@@ -577,12 +578,13 @@ func (a *Admin) debugDashboardFallbackRegistrar(cfg DebugConfig, access router.M
 }
 
 func (a *Admin) debugDashboardController(cfg DebugConfig) *dashcmp.Controller {
+	runtime := a.dashboardRuntime()
 	template := debugDefaultDashboardTemplate
-	if cfg.DashboardTemplate != "" && cfg.DashboardTemplate != debugDefaultDashboardTemplate && a.dash.runtime.Service != nil {
+	if cfg.DashboardTemplate != "" && cfg.DashboardTemplate != debugDefaultDashboardTemplate && runtime.Service != nil {
 		template = cfg.DashboardTemplate
 	}
 	return dashcmp.NewController(dashcmp.ControllerOptions{
-		Service:       a.dash.runtime.Service,
+		Service:       runtime.Service,
 		Renderer:      a.dashboardRenderer(),
 		Template:      template,
 		Areas:         []dashcmp.AreaSlot{{Slot: "main", Code: debugWidgetAreaCode}},

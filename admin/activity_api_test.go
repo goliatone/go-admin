@@ -1281,3 +1281,45 @@ func TestSessionIDFromContextPrefersClaimsMetadata(t *testing.T) {
 		t.Fatalf("expected session id %q, got %q", metaID, got)
 	}
 }
+
+func TestActivityWidgetUsesProtectedFeed(t *testing.T) {
+	actor, tenant, org := uuid.New(), uuid.New(), uuid.New()
+	ctx := auth.WithActorContext(context.Background(), &auth.ActorContext{ActorID: actor.String(), TenantID: tenant.String(), OrganizationID: org.String()})
+	viewer := AdminContext{Context: ctx, UserID: actor.String()}
+	for _, durable := range []bool{true, false} {
+		sink := NewActivityFeed()
+		if err := sink.Record(ctx, ActivityEntry{Action: "startup", Channel: "website"}); err != nil {
+			t.Fatal(err)
+		}
+		deps := Dependencies{ActivitySink: sink, FeatureGate: featureGateFromKeys(FeatureDashboard, FeatureActivity)}
+		feed := &captureActivityFeedQuery{page: usertypes.ActivityPage{Records: []usertypes.ActivityRecord{{ID: uuid.New(), ActorID: actor, TenantID: tenant, OrgID: org, Verb: "draft.saved", Channel: "website"}}}}
+		want := "startup"
+		if durable {
+			deps.ActivityFeedQuery = feed
+			want = "draft.saved"
+		}
+		adm := mustNewAdmin(t, Config{BasePath: "/admin", ActivityPermission: "activity.view"}, deps)
+		adm.WithAuthorizer(denyAll{})
+		if err := adm.ActivityWidget(); err != nil {
+			t.Fatal(err)
+		}
+		_, specs := adm.Dashboard().providerSnapshot()
+		widget := specs[WidgetActivityFeed]
+		cfg := map[string]any{"channel": "website", "limit": 3}
+		if _, err := widget.Handler(viewer, cfg); err == nil || feed.lastFilter.Actor.ID != uuid.Nil {
+			t.Fatal("denied widget read")
+		}
+		adm.WithAuthorizer(allowAll{})
+		payload, err := widget.Handler(viewer, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := payload.value.(ActivityFeedWidgetPayload).Entries
+		if len(entries) != 1 || entries[0].Action != want {
+			t.Fatalf("wanted %s, got %+v", want, entries)
+		}
+		if f := feed.lastFilter; durable && (f.Actor.ID != actor || f.Scope.OrgID != org || f.Scope.TenantID != tenant || f.Pagination.Limit != 3 || f.Channel != "website") {
+			t.Fatalf("unexpected filter %+v", f)
+		}
+	}
+}

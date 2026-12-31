@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	usertypes "github.com/goliatone/go-users/pkg/types"
 	"slices"
 	"strings"
 
@@ -344,6 +345,25 @@ func (a *Admin) registerActivityWidget() error {
 		if limit <= 0 {
 			limit = 5
 		}
+		if a.activityFeed != nil {
+			if !systemFeatureEnabled(ctx.Context, a.featureGate, FeatureActivity) {
+				return EmptyWidgetPayload(), FeatureDisabledError{Feature: "activity"}
+			}
+			result, err := a.readActivity(ctx, func(actor usertypes.ActorRef, scope usertypes.ScopeFilter) (usertypes.ActivityFilter, error) {
+				return usertypes.ActivityFilter{Actor: actor, Scope: scope, Channel: strings.TrimSpace(resolvedCfg.Channel), Pagination: usertypes.Pagination{Limit: limit}}, nil
+			})
+			if err != nil {
+				return WidgetPayload{}, err
+			}
+			entries := make([]ActivityEntry, len(result.entries))
+			for i, item := range result.entries {
+				entries[i] = item.ActivityEntry
+			}
+			return WidgetPayloadOf(ActivityFeedWidgetPayload{Entries: entries}), nil
+		}
+		if err := a.requirePermission(ctx, a.config.ActivityPermission, "activity"); err != nil {
+			return WidgetPayload{}, err
+		}
 		filters := []ActivityFilter{}
 		if channel := strings.TrimSpace(resolvedCfg.Channel); channel != "" {
 			filters = append(filters, ActivityFilter{Channel: channel})
@@ -359,7 +379,7 @@ func (a *Admin) registerActivityWidget() error {
 		Name:          "Recent Activity",
 		DefaultArea:   uiplacement.DashboardAreaCodeForPlacement(uiplacement.DashboardPlacementMain, ""),
 		DefaultConfig: map[string]any{"limit": 5},
-		Permission:    "",
+		Permission:    a.config.ActivityPermission,
 		Handler:       handler,
 	})
 	return nil

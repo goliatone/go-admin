@@ -59,7 +59,7 @@ export class WidgetRenderer {
   /**
    * Render a complete widget with wrapper and toolbar
    */
-  render(widget: Widget, areaCode: string): string {
+  render(widget: Widget, areaCode: string, readOnly = false): string {
     const areaResizable = areaCode === 'admin.dashboard.main' || areaCode === 'admin.dashboard.footer';
     const span = this.normalizeSpan(widget.metadata?.layout?.width ?? widget.span);
     const hidden = widget.hidden || false;
@@ -96,9 +96,9 @@ export class WidgetRenderer {
                data-resizable="${areaResizable}"
                ${hidden ? 'data-hidden="true"' : ''}
                style="--span: ${span}">
-        ${toolbarHTML}
+        ${readOnly ? '' : toolbarHTML}
         <div class="widget__header mb-4">
-          ${dragHandleHTML}
+          ${readOnly ? '' : dragHandleHTML}
           <h3 class="text-lg font-semibold text-gray-900">${escapeHTML(title)}</h3>
         </div>
         <div class="widget__content">
@@ -121,7 +121,9 @@ export class WidgetRenderer {
 
     // User stats widget
     if (def === 'admin.widget.user_stats') {
-      const values: Record<string, unknown> = {
+      const values: Record<string, unknown> = data.metric && data.value != null
+        ? { [String(data.title || data.metric)]: data.value }
+        : {
         Total: data.total ?? 0,
         Active: data.active ?? 0,
         'New Today': data.new_today ?? 0,
@@ -133,7 +135,7 @@ export class WidgetRenderer {
         <div class="metrics">
           ${Object.entries(values).map(([key, value]) => `
             <div class="metric">
-              <small>${key}</small>
+              <small>${escapeHTML(key)}</small>
               <span>${escapeHTML(this.formatNumber(value))}</span>
             </div>
           `).join('')}

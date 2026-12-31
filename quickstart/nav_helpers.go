@@ -151,9 +151,11 @@ func WithNavPlacements(ctx router.ViewContext, adm *admin.Admin, cfg admin.Confi
 	applySidebarCompositionViewContext(ctx, cfg)
 	ctx = withExternalAssetViewContext(ctx, cfg)
 	ctx = WithFeatureTemplateContext(ctx, reqCtx, scopeData, map[string]bool{})
-	navItems := BuildNavItemsForPlacement(adm, cfg, placements, placement, reqCtx, active)
+	caps, _ := ctx["translation_capabilities"].(map[string]any)
+	exposure := translationExposure(caps)
+	navItems := buildNavItems(adm, cfg, placements, placement, reqCtx, active, exposure)
 	ctx["nav_items"] = navItems
-	utilityItems := BuildNavItemsForPlacement(adm, cfg, placements, SidebarPlacementUtility, reqCtx, active)
+	utilityItems := buildNavItems(adm, cfg, placements, SidebarPlacementUtility, reqCtx, active, exposure)
 	ctx["nav_utility_items"] = utilityItems
 	ctx["theme"] = adm.ThemePayload(reqCtx)
 	ctx["users_import_available"] = adm.UserImportEnabled()
@@ -196,6 +198,10 @@ func BuildNavItems(adm *admin.Admin, cfg admin.Config, ctx context.Context, acti
 
 // BuildNavItemsForPlacement resolves a menu for a placement and returns render-ready entries.
 func BuildNavItemsForPlacement(adm *admin.Admin, cfg admin.Config, placements PlacementConfig, placement MenuPlacementKey, ctx context.Context, active string) []map[string]any {
+	return buildNavItems(adm, cfg, placements, placement, ctx, active, resolveTranslationModuleExposureSnapshot(adm, ctx))
+}
+
+func buildNavItems(adm *admin.Admin, cfg admin.Config, placements PlacementConfig, placement MenuPlacementKey, ctx context.Context, active string, exposure translationModuleExposureSnapshot) []map[string]any {
 	entries := []map[string]any{}
 	if adm == nil {
 		return entries
@@ -221,7 +227,7 @@ func BuildNavItemsForPlacement(adm *admin.Admin, cfg admin.Config, placements Pl
 		}
 		entries = append(entries, entry)
 	}
-	entries = applyTranslationEntrypointDegradation(entries, resolveTranslationModuleExposureSnapshot(adm, ctx), permissionDeniedMode)
+	entries = applyTranslationEntrypointDegradation(entries, exposure, permissionDeniedMode)
 	if logNav {
 		logger := resolveQuickstartAdminLogger(adm, "quickstart.navigation", nil, nil)
 		if raw, err := json.Marshal(map[string]any{

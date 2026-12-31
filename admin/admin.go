@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/goliatone/go-admin/admin/routing"
 	"github.com/goliatone/go-admin/internal/primitives"
@@ -63,7 +64,7 @@ type Admin struct {
 	replSessionManager              *DebugREPLSessionManager
 	replCommandCatalog              *DebugREPLCommandCatalog
 	debugSessionStore               DebugUserSessionStore
-	dash                            *dashboardComponents
+	dash                            atomic.Pointer[dashboardComponents]
 	nav                             *Navigation
 	search                          *SearchEngine
 	authorizer                      Authorizer

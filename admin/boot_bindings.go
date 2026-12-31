@@ -28,7 +28,11 @@ func (f featureGatesAdapter) Enabled(key string) bool {
 }
 
 func (f featureGatesAdapter) Require(key string) error {
-	enabled, err := f.enabled(context.Background(), key)
+	return f.RequireContext(context.Background(), key)
+}
+
+func (f featureGatesAdapter) RequireContext(ctx context.Context, key string) error {
+	enabled, err := f.enabled(ctx, key)
 	if err != nil {
 		return err
 	}

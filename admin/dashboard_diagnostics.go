@@ -57,7 +57,8 @@ func (q *dashboardDiagnosticsQuery) Query(ctx context.Context, msg DashboardDiag
 	if err := q.admin.ensureDashboard(ctx); err != nil {
 		return DashboardDiagnosticsReport{}, err
 	}
-	if q.admin.dash == nil || q.admin.dash.runtime == nil {
+	runtime := q.admin.dashboardRuntime()
+	if runtime == nil {
 		return report, nil
 	}
 
@@ -66,7 +67,7 @@ func (q *dashboardDiagnosticsQuery) Query(ctx context.Context, msg DashboardDiag
 		Locale:          locale,
 		FallbackLocales: q.admin.dashboardFallbackLocales(locale),
 	}
-	diagnostics, err := q.admin.dash.runtime.Controller.Diagnostics(ctx, viewer)
+	diagnostics, err := runtime.Controller.Diagnostics(ctx, viewer)
 	if err != nil {
 		return DashboardDiagnosticsReport{}, err
 	}

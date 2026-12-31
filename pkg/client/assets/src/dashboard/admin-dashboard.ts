@@ -28,23 +28,58 @@ export async function initAdminDashboard(config: AdminDashboardConfig): Promise<
     exportBtn.addEventListener('click', () => window.open(dashboardApi));
   }
 
-  // Fetch dashboard data
-  const response = await fetch(dashboardApi);
-  const data: DashboardResponse = await response.json();
+  const root = document.querySelector<HTMLElement>('[data-widget-grid]');
+  if (!root) return;
+  const readOnly = !!document.querySelector('[data-dashboard-readonly]');
+  const status = document.createElement('div');
+  status.className = 'mb-4';
+  root.prepend(status);
+  const areas = root.querySelector<HTMLElement>('.dashboard-grid');
+  const hint = document.getElementById('save-status');
 
-  // Group widgets by area
-  const widgetsByArea = groupWidgetsByArea(data.widgets || []);
-
-  // Render widgets in each area
-  for (const [areaCode, widgets] of Object.entries(widgetsByArea)) {
-    const container = document.querySelector(`[data-area-grid="${areaCode}"]`);
-    if (container) {
-      container.innerHTML = widgets.map(w => renderer.render(w, areaCode)).join('');
+  async function load(): Promise<void> {
+    status.setAttribute('role', 'status');
+    status.textContent = 'Loading dashboard…';
+    if (areas) areas.hidden = true;
+    if (hint) hint.hidden = true;
+    try {
+      const response = await fetch(`${dashboardApi}?view=widgets`);
+      if (!response.ok) throw new Error(`Dashboard request failed (${response.status})`);
+      const data: DashboardResponse = await response.json();
+      if (!Array.isArray(data?.widgets) || data.widgets.some(w => !w || typeof w.definition !== 'string')) {
+        throw new Error('Invalid dashboard response');
+      }
+      if (!data.widgets.length) {
+        status.textContent = 'No widgets to display.';
+        return;
+      }
+      const byArea = groupWidgetsByArea(data.widgets);
+      for (const container of Array.from(root!.querySelectorAll<HTMLElement>('[data-area-grid]'))) {
+        const area = container.dataset.areaGrid || '';
+        container.innerHTML = (byArea[area] || []).map(w => renderer.render(w, area, readOnly)).join('');
+      }
+    } catch (error) {
+      logger.error('Dashboard load failed', error);
+      status.setAttribute('role', 'alert');
+      status.textContent = 'Could not load the dashboard. ';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn btn-secondary';
+      retry.textContent = 'Retry';
+      retry.addEventListener('click', () => void load(), { once: true });
+      status.append(retry);
+      return;
     }
+    status.remove();
+    if (areas) areas.hidden = false;
+    if (hint) hint.hidden = readOnly;
+    if (!readOnly) await initGrid(dashboardApi);
+    await hydrateCharts();
   }
+  await load();
+}
 
-  await hydrateCharts();
-
+async function initGrid(dashboardApi: string): Promise<void> {
   // Initialize widget grid with drag & drop
   const grid = new WidgetGrid({
     apiEndpoint: dashboardApi,
@@ -80,7 +115,7 @@ function groupWidgetsByArea(widgets: Widget[]): Record<string, Widget[]> {
     }
     acc[area].push(widget);
     return acc;
-  }, {} as Record<string, Widget[]>);
+  }, Object.create(null) as Record<string, Widget[]>);
 }
 
 function normalizeChartAssetsHost(rawHost: string): string {

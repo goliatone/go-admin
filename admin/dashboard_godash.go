@@ -140,7 +140,7 @@ func (a activityRecorderAdapter) RecordWidgetEvent(ctx context.Context, action s
 }
 
 func (a *Admin) ensureDashboard(ctx context.Context) error {
-	if !featureEnabled(a.featureGate, FeatureDashboard) {
+	if !systemFeatureEnabled(ctx, a.featureGate, FeatureDashboard) {
 		return nil
 	}
 	if a.dashboard == nil {
@@ -160,7 +160,17 @@ func (a *Admin) ensureDashboard(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a.dash = components
+	a.dash.Store(components)
+	return nil
+}
+
+func (a *Admin) dashboardRuntime() *dashcmp.Runtime {
+	if a == nil {
+		return nil
+	}
+	if components := a.dash.Load(); components != nil {
+		return components.runtime
+	}
 	return nil
 }
 
@@ -391,7 +401,11 @@ func (a dashboardAuthorizerAdapter) CanViewWidget(ctx context.Context, _ dashcmp
 		return true
 	}
 	perm := strings.TrimSpace(spec.Permission)
-	if perm != "" && !permissionAllowed(a.authorizer, ctx, perm, "dashboard") {
+	resource := "dashboard"
+	if spec.Code == WidgetActivityFeed {
+		resource = "activity"
+	}
+	if perm != "" && !permissionAllowed(a.authorizer, ctx, perm, resource) {
 		return false
 	}
 	if len(spec.VisibilityRole) == 0 {

@@ -43,7 +43,7 @@
     {{ toJSON(translation_capabilities)|safe }}
   </script>
   <script>
-    window.__TRANSLATION_CAPABILITIES__ = {{ toJSON(translation_capabilities)|safe }};
+    window.__TRANSLATION_CAPABILITIES__ = JSON.parse(document.getElementById('translation-capabilities-data').textContent);
   </script>
   {% endif %}
   {% block head_extra %}{% endblock %}

@@ -45,9 +45,13 @@ func (d *dashboardBinding) RenderHTML(c router.Context, locale string) (string, 
 }
 
 func (d *dashboardBinding) Widgets(c router.Context, locale string) (map[string]any, error) {
-	page, adminCtx, err := d.resolveAdminDashboardPage(c, locale)
+	lean := c.Query("view") == "widgets"
+	page, adminCtx, err := d.resolveDashboard(c, locale, lean)
 	if err != nil {
 		return nil, err
+	}
+	if lean {
+		return map[string]any{"widgets": dashboardWidgetsFromPage(page.Dashboard)}, nil
 	}
 	return map[string]any{
 		"dashboard": page.Dashboard,
@@ -65,7 +69,8 @@ func (d *dashboardBinding) Preferences(c router.Context, locale string) (map[str
 	if err := d.admin.ensureDashboard(adminCtx.Context); err != nil {
 		return nil, err
 	}
-	if d.admin.dash == nil || d.admin.dash.runtime == nil {
+	runtime := d.admin.dashboardRuntime()
+	if runtime == nil {
 		return nil, nil
 	}
 	viewer := dashcmp.ViewerContext{
@@ -86,7 +91,8 @@ func (d *dashboardBinding) SavePreferences(c router.Context, body map[string]any
 	if err := d.admin.ensureDashboard(adminCtx.Context); err != nil {
 		return nil, err
 	}
-	if d.admin.dash == nil || d.admin.dash.runtime == nil {
+	runtime := d.admin.dashboardRuntime()
+	if runtime == nil {
 		return nil, nil
 	}
 	if adminCtx.UserID == "" {
@@ -106,7 +112,7 @@ func (d *dashboardBinding) SavePreferences(c router.Context, body map[string]any
 		})
 	}
 	input.AreaOrder = normalizeDashboardAreaOrderInput(input.AreaOrder, input.LayoutRows)
-	reply, err := dashapi.Preferences(adminCtx.Context, d.admin.dash.runtime.API, input)
+	reply, err := dashapi.Preferences(adminCtx.Context, runtime.API, input)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +310,10 @@ func (d *dashboardBinding) Diagnostics(c router.Context, locale string) (map[str
 }
 
 func (d *dashboardBinding) resolveAdminDashboardPage(c router.Context, locale string) (AdminDashboardPage, AdminContext, error) {
+	return d.resolveDashboard(c, locale, false)
+}
+
+func (d *dashboardBinding) resolveDashboard(c router.Context, locale string, lean bool) (AdminDashboardPage, AdminContext, error) {
 	if d.admin == nil || d.admin.dashboard == nil {
 		return AdminDashboardPage{}, AdminContext{}, nil
 	}
@@ -311,10 +321,15 @@ func (d *dashboardBinding) resolveAdminDashboardPage(c router.Context, locale st
 	if err := d.admin.ensureDashboard(adminCtx.Context); err != nil {
 		return AdminDashboardPage{}, AdminContext{}, err
 	}
-	if d.admin.dash == nil || d.admin.dash.runtime == nil {
+	runtime := d.admin.dashboardRuntime()
+	if runtime == nil {
 		return AdminDashboardPage{}, AdminContext{}, nil
 	}
-	page, err := dashapi.Page(d.dashboardPageContext(adminCtx, c), d.admin.dash.runtime.Controller, dashcmp.ViewerContext{
+	ctx := adminCtx.Context
+	if !lean {
+		ctx = d.dashboardPageContext(adminCtx, c)
+	}
+	page, err := dashapi.Page(ctx, runtime.Controller, dashcmp.ViewerContext{
 		UserID:          adminCtx.UserID,
 		Locale:          adminCtx.Locale,
 		FallbackLocales: append([]string{}, adminCtx.FallbackLocales...),

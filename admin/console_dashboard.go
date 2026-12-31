@@ -90,10 +90,11 @@ func (h *ConsoleHost) dashboardProvider(config ConsoleDashboardConfig, def conso
 // DashboardController reuses the existing SSR runtime. The console's route
 // adapter owns rendering and viewer identity; no second dashboard page is mounted.
 func (h *ConsoleHost) dashboardController(admin *Admin, template string) (*dashcmp.Controller, error) {
-	if h.closed() || admin == nil || admin.dash == nil || admin.dash.runtime == nil {
+	runtime := admin.dashboardRuntime()
+	if h.closed() || runtime == nil {
 		return nil, ErrForbidden
 	}
-	return dashcmp.NewController(dashcmp.ControllerOptions{Service: admin.dash.runtime.Service, Renderer: admin.dashboardRenderer(), Template: template,
+	return dashcmp.NewController(dashcmp.ControllerOptions{Service: runtime.Service, Renderer: admin.dashboardRenderer(), Template: template,
 		Areas: []dashcmp.AreaSlot{{Slot: "main", Code: h.DashboardArea()}}, PageDecorator: decorateDashboardControllerPage}), nil
 }
 
@@ -129,7 +130,8 @@ func (h *ConsoleHost) SaveDashboardLayout(ctx context.Context, identity console.
 		return err
 	}
 	admin := h.dashboardAdmin
-	if admin == nil || admin.dash == nil || admin.dash.runtime == nil {
+	runtime := admin.dashboardRuntime()
+	if runtime == nil {
 		return ErrForbidden
 	}
 	area := h.DashboardArea()
@@ -143,7 +145,7 @@ func (h *ConsoleHost) SaveDashboardLayout(ctx context.Context, identity console.
 			return ErrForbidden
 		}
 	}
-	return admin.dash.runtime.Service.SavePreferences(ctx, dashcmp.ViewerContext{UserID: h.preferenceKey(identity)}, overrides)
+	return runtime.Service.SavePreferences(ctx, dashcmp.ViewerContext{UserID: h.preferenceKey(identity)}, overrides)
 }
 
 // Debug dashboard events carry invalidation hints only. Never forward arbitrary

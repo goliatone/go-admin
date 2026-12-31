@@ -23,7 +23,10 @@ type translationModuleExposureSnapshot struct {
 }
 
 func resolveTranslationModuleExposureSnapshot(adm *admin.Admin, reqCtx context.Context) translationModuleExposureSnapshot {
-	caps := translationCapabilitiesForContext(adm, reqCtx)
+	return translationExposure(translationCapabilitiesForContext(adm, reqCtx))
+}
+
+func translationExposure(caps map[string]any) translationModuleExposureSnapshot {
 	return translationModuleExposureSnapshot{
 		Queue:    translationModuleExposureFromCapabilities(caps, "queue"),
 		Exchange: translationModuleExposureFromCapabilities(caps, "exchange"),

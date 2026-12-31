@@ -1,16 +1,16 @@
-import { createLogger as f } from "../shared/logger.js";
-import { escapeAttribute as u, escapeHTML as o } from "../shared/html.js";
-import { httpRequest as S } from "../shared/transport/http-client.js";
-import { s as _ } from "../chunks/status-vocabulary-BYdivV6D.js";
-import { t as E } from "../chunks/sortable.esm-ChQrsKAN.js";
-import { n as A, t as T } from "../chunks/application-widgets-ghhHXoXr.js";
-var C = class {
+import { createLogger as b } from "../shared/logger.js";
+import { escapeAttribute as v, escapeHTML as o } from "../shared/html.js";
+import { httpRequest as E } from "../shared/transport/http-client.js";
+import { s as A } from "../chunks/status-vocabulary-BYdivV6D.js";
+import { t as C } from "../chunks/sortable.esm-ChQrsKAN.js";
+import { n as T, t as N } from "../chunks/application-widgets-ghhHXoXr.js";
+var z = class {
   constructor() {
     this.sortableInstances = [];
   }
   enable(t, e) {
     t.querySelectorAll("[data-widgets-grid]").forEach((a) => {
-      const i = E.create(a, {
+      const i = C.create(a, {
         handle: ".widget-drag-handle",
         draggable: "[data-widget]",
         animation: 150,
@@ -30,7 +30,7 @@ var C = class {
       t.destroy();
     }), this.sortableInstances = [];
   }
-}, N = class {
+}, k = class {
   toggleWidth(t, e, a) {
     const i = e === a ? a / 2 : a;
     return this.applyWidth(t, i), i;
@@ -38,7 +38,7 @@ var C = class {
   applyWidth(t, e) {
     t.dataset.span = e.toString(), t.style.setProperty("--span", e.toString());
   }
-}, z = class {
+}, j = class {
   toggle(t) {
     const e = t.dataset.hidden !== "true";
     return this.applyVisibility(t, e), e;
@@ -46,9 +46,9 @@ var C = class {
   applyVisibility(t, e) {
     e ? (t.dataset.hidden = "true", t.classList.add("is-hidden")) : (delete t.dataset.hidden, t.classList.remove("is-hidden"));
   }
-}, j = f("DashboardPersistence"), k = class {
+}, D = b("DashboardPersistence"), B = class {
   async save(t, e) {
-    const a = await S(t, {
+    const a = await E(t, {
       method: "POST",
       json: e
     });
@@ -59,10 +59,10 @@ var C = class {
       const e = await fetch(t);
       return e.ok ? await e.json() : null;
     } catch (e) {
-      return j.warn("Failed to load layout preferences:", e), null;
+      return D.warn("Failed to load layout preferences:", e), null;
     }
   }
-}, b = f("WidgetGrid"), B = class {
+}, w = b("WidgetGrid"), L = class {
   constructor(t) {
     this.container = null, this.saveTimer = null, this.statusElement = null, this.panelSchema = null, this.panelTabs = [], this.config = {
       apiEndpoint: t.apiEndpoint,
@@ -82,12 +82,12 @@ var C = class {
       behaviors: t.behaviors || {},
       onSave: t.onSave || (() => {
       }),
-      onError: t.onError || ((e) => b.error("WidgetGrid error:", e))
+      onError: t.onError || ((e) => w.error("WidgetGrid error:", e))
     }, this.behaviors = {
-      dragDrop: t.behaviors?.dragDrop || new C(),
-      resize: t.behaviors?.resize || new N(),
-      visibility: t.behaviors?.visibility || new z(),
-      persistence: t.behaviors?.persistence || new k()
+      dragDrop: t.behaviors?.dragDrop || new z(),
+      resize: t.behaviors?.resize || new k(),
+      visibility: t.behaviors?.visibility || new j(),
+      persistence: t.behaviors?.persistence || new B()
     };
   }
   async init(t) {
@@ -100,7 +100,7 @@ var C = class {
     const e = Array.from(this.container.querySelectorAll("[data-widgets-grid][data-area-grid]")).map((r) => r.dataset.areaGrid || r.dataset.areaCode || "").filter((r) => !!r);
     if (e.length === 0) return;
     const a = new Set(t.areas.map((r) => r?.code || r?.area_code || r?.id || "").filter((r) => typeof r == "string" && r.length > 0)), i = e.filter((r) => !a.has(r));
-    i.length > 0 && b.warn("Hydration mismatch: rendered area(s) missing from server state", {
+    i.length > 0 && w.warn("Hydration mismatch: rendered area(s) missing from server state", {
       missing: i,
       server: Array.from(a),
       dom: e
@@ -205,7 +205,7 @@ var C = class {
   destroy() {
     this.saveTimer !== null && clearTimeout(this.saveTimer), this.behaviors.dragDrop.disable();
   }
-}, D = {
+}, I = {
   "admin.widget.user_stats": "User Statistics",
   "admin.widget.activity_feed": "Recent Activity",
   "admin.widget.quick_actions": "Quick Actions",
@@ -220,53 +220,53 @@ var C = class {
   "admin.widget.pie_chart": "Pie Chart",
   "admin.widget.gauge_chart": "Gauge",
   "admin.widget.scatter_chart": "Scatter Chart"
-}, L = /* @__PURE__ */ new Set([
+}, O = /* @__PURE__ */ new Set([
   "admin.widget.bar_chart",
   "admin.widget.line_chart",
   "admin.widget.pie_chart",
   "admin.widget.gauge_chart",
   "admin.widget.scatter_chart"
 ]);
-function O(t) {
+function W(t) {
   return JSON.stringify(t).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
 }
-var W = class {
+var R = class {
   constructor(t) {
     this.activityActionLabels = t.activityActionLabels || {};
   }
-  render(t, e) {
-    const a = e === "admin.dashboard.main" || e === "admin.dashboard.footer", i = this.normalizeSpan(t.metadata?.layout?.width ?? t.span), r = t.hidden || !1, n = t.data?.title || t.config?.title || A(t.definition, t) || this.getTitle(t.definition), s = t.id || t.definition || `widget-${Math.random().toString(36).substr(2, 9)}`, l = this.renderContent(t);
-    let d = '<div class="widget__toolbar">';
-    return d += '<button type="button" class="hide-widget">Toggle Hide</button>', a ? d += '<button type="button" class="resize-widget">Half Width</button>' : d += '<button type="button" class="resize-widget" disabled title="Resize only available in Main or Operations">Half Width</button>', d += "</div>", `
+  render(t, e, a = !1) {
+    const i = e === "admin.dashboard.main" || e === "admin.dashboard.footer", r = this.normalizeSpan(t.metadata?.layout?.width ?? t.span), n = t.hidden || !1, s = t.data?.title || t.config?.title || T(t.definition, t) || this.getTitle(t.definition), l = t.id || t.definition || `widget-${Math.random().toString(36).substr(2, 9)}`, d = this.renderContent(t);
+    let c = '<div class="widget__toolbar">';
+    return c += '<button type="button" class="hide-widget">Toggle Hide</button>', i ? c += '<button type="button" class="resize-widget">Half Width</button>' : c += '<button type="button" class="resize-widget" disabled title="Resize only available in Main or Operations">Half Width</button>', c += "</div>", `
       <article class="widget"
-               data-widget="${u(s)}"
-               data-span="${i}"
-               data-area-code="${u(e)}"
-               data-resizable="${a}"
-               ${r ? 'data-hidden="true"' : ""}
-               style="--span: ${i}">
-        ${d}
+               data-widget="${v(l)}"
+               data-span="${r}"
+               data-area-code="${v(e)}"
+               data-resizable="${i}"
+               ${n ? 'data-hidden="true"' : ""}
+               style="--span: ${r}">
+        ${a ? "" : c}
         <div class="widget__header mb-4">
-          
+          ${a ? "" : `
       <button type="button" class="widget-drag-handle" title="Drag to reorder" aria-label="Drag to reorder widget">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8h16M4 16h16"></path>
         </svg>
       </button>
-    
-          <h3 class="text-lg font-semibold text-gray-900">${o(n)}</h3>
+    `}
+          <h3 class="text-lg font-semibold text-gray-900">${o(s)}</h3>
         </div>
         <div class="widget__content">
-          ${l}
+          ${d}
         </div>
       </article>
     `;
   }
   renderContent(t) {
-    const e = t.definition || "", a = t.data || {}, i = t.config || {}, r = T(e);
+    const e = t.definition || "", a = t.data || {}, i = t.config || {}, r = N(e);
     if (r) return r.render(t);
     if (e === "admin.widget.user_stats") {
-      const n = {
+      const n = a.metric && a.value != null ? { [String(a.title || a.metric)]: a.value } : {
         Total: a.total ?? 0,
         Active: a.active ?? 0,
         "New Today": a.new_today ?? 0
@@ -275,7 +275,7 @@ var W = class {
         <div class="metrics">
           ${Object.entries(n).map(([s, l]) => `
             <div class="metric">
-              <small>${s}</small>
+              <small>${o(s)}</small>
               <span>${o(this.formatNumber(l))}</span>
             </div>
           `).join("")}
@@ -316,11 +316,11 @@ var W = class {
       return n.length === 0 ? '<p class="text-gray-500">No recent activity</p>' : `
         <ul class="space-y-3">
           ${n.map((s) => {
-        const l = String(s?.actor || s?.metadata?.actor || "system").trim() || "system", d = String(s?.action || "").trim(), c = this.activityActionLabels?.[d] || d || "updated", g = String(s?.object || "").trim();
+        const l = String(s?.actor || s?.metadata?.actor || "system").trim() || "system", d = String(s?.action || "").trim(), c = this.activityActionLabels?.[d] || d || "updated", h = String(s?.object || "").trim();
         return `
             <li class="py-3 border-b border-gray-100 last:border-b-0">
               <div class="font-semibold text-gray-900 text-sm">${o(l)}</div>
-              <div class="text-gray-600 text-sm mt-1">${o(c)}${g ? ` ${o(g)}` : ""}</div>
+              <div class="text-gray-600 text-sm mt-1">${o(c)}${h ? ` ${o(h)}` : ""}</div>
             </li>
           `;
       }).join("")}
@@ -332,7 +332,7 @@ var W = class {
       return n.length === 0 ? '<p class="text-gray-500">No quick actions configured</p>' : `
         <div class="space-y-2">
           ${n.map((s) => `
-            <a class="block p-3 border border-gray-200 rounded-lg hover:border-blue-200 hover:bg-blue-50/50 transition" href="${u(s.url || "#")}" target="_blank" rel="noreferrer">
+            <a class="block p-3 border border-gray-200 rounded-lg hover:border-blue-200 hover:bg-blue-50/50 transition" href="${v(s.url || "#")}" target="_blank" rel="noreferrer">
               <div class="flex items-center justify-between gap-2">
                 <div class="font-semibold text-gray-900 text-sm">${o(s.label || "Action")}</div>
                 ${s.method ? `<span class="text-xs px-2 py-1 bg-blue-100 text-blue-700 rounded">${o(s.method)}</span>` : ""}
@@ -418,7 +418,7 @@ var W = class {
       `;
     }
     if (e === "admin.widget.translation_progress") {
-      const n = a.summary || {}, s = a.status_counts || {}, l = a.locale_counts || {}, d = Array.isArray(a.links) ? a.links : [], c = Number(n.overdue || 0), g = a.updated_at ? String(a.updated_at) : "", $ = (h, m) => _(String(h || ""), { count: this.formatNumber(m) });
+      const n = a.summary || {}, s = a.status_counts || {}, l = a.locale_counts || {}, d = Array.isArray(a.links) ? a.links : [], c = Number(n.overdue || 0), h = a.updated_at ? String(a.updated_at) : "", u = (m, p) => A(String(m || ""), { count: this.formatNumber(p) });
       return `
         <div class="grid grid-cols-3 gap-3 mb-4">
           <div class="bg-gray-50 rounded-lg p-3 text-center">
@@ -452,7 +452,7 @@ var W = class {
           <div class="mb-4 pt-3 border-t border-gray-100">
             <div class="text-xs text-gray-500 uppercase tracking-wide mb-2">By Status</div>
             <div class="flex flex-wrap gap-2">
-              ${Object.entries(s).map(([h, m]) => $(h, m)).join("")}
+              ${Object.entries(s).map(([m, p]) => u(m, p)).join("")}
             </div>
           </div>
         ` : ""}
@@ -461,10 +461,10 @@ var W = class {
           <div class="mb-4 pt-3 border-t border-gray-100">
             <div class="text-xs text-gray-500 uppercase tracking-wide mb-2">By Language</div>
             <div class="flex flex-wrap gap-2">
-              ${Object.entries(l).map(([h, m]) => `
+              ${Object.entries(l).map(([m, p]) => `
                 <span class="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-indigo-50 text-indigo-700">
-                  <span class="uppercase font-semibold">${o(h)}</span>
-                  <span class="text-indigo-500">${o(this.formatNumber(m))}</span>
+                  <span class="uppercase font-semibold">${o(m)}</span>
+                  <span class="text-indigo-500">${o(this.formatNumber(p))}</span>
                 </span>
               `).join("")}
             </div>
@@ -475,10 +475,10 @@ var W = class {
           <div class="pt-3 border-t border-gray-100">
             <div class="text-xs text-gray-500 uppercase tracking-wide mb-2">Quick Access</div>
             <div class="flex flex-wrap gap-2">
-              ${d.map((h) => `
-                <a href="${u(h.url || "#")}"
+              ${d.map((m) => `
+                <a href="${v(m.url || "#")}"
                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 hover:text-gray-900 transition-colors">
-                  ${o(h.label || "Open")}
+                  ${o(m.label || "Open")}
                   <svg class="w-3 h-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
                   </svg>
@@ -488,20 +488,20 @@ var W = class {
           </div>
         ` : ""}
 
-        ${g ? `
+        ${h ? `
           <div class="mt-4 pt-2 border-t border-gray-100 text-xs text-gray-400 text-center">
-            Updated <time data-relative-time="${u(g)}">${o(g)}</time>
+            Updated <time data-relative-time="${v(h)}">${o(h)}</time>
           </div>
         ` : ""}
       `;
     }
-    if (L.has(e)) {
-      const n = a.subtitle || i.subtitle || "", s = String(a.theme || "westeros"), l = String(a.chart_assets_host || "/dashboard/assets/echarts/"), d = a.chart_options ? O(a.chart_options) : "", c = u(`chart-${t.id || t.definition || Math.random().toString(36).slice(2, 10)}`);
+    if (O.has(e)) {
+      const n = a.subtitle || i.subtitle || "", s = String(a.theme || "westeros"), l = String(a.chart_assets_host || "/dashboard/assets/echarts/"), d = a.chart_options ? W(a.chart_options) : "", c = v(`chart-${t.id || t.definition || Math.random().toString(36).slice(2, 10)}`);
       return `
         <div>
           ${n ? `<p class="text-sm text-gray-500 mb-3">${o(n)}</p>` : ""}
           ${d ? `
-            <div class="chart-container" data-echart-widget data-chart-id="${c}" data-chart-theme="${u(s)}" data-chart-assets-host="${u(l)}">
+            <div class="chart-container" data-echart-widget data-chart-id="${c}" data-chart-theme="${v(s)}" data-chart-assets-host="${v(l)}">
               <div id="${c}" class="w-full" style="height: 360px;"></div>
               <script type="application/json" data-chart-options>${d}<\/script>
             </div>
@@ -513,7 +513,7 @@ var W = class {
     return `<pre class="text-xs text-gray-600 overflow-auto">${o(JSON.stringify(a, null, 2))}</pre>`;
   }
   getTitle(t) {
-    return D[t] || t;
+    return I[t] || t;
   }
   formatNumber(t) {
     return typeof t == "number" ? t.toLocaleString() : String(t);
@@ -522,18 +522,47 @@ var W = class {
     const e = Number.parseInt(String(t ?? ""), 10);
     return !Number.isFinite(e) || e < 1 || e > 12 ? 12 : e;
   }
-}, p = f("AdminDashboard"), v = /* @__PURE__ */ new Map(), y = /* @__PURE__ */ new WeakMap();
-async function I(t) {
-  const e = new W(t), a = t.apiBasePath ? `${t.apiBasePath}/dashboard` : `${t.basePath}/api/dashboard`, i = document.getElementById("dashboard-export");
+}, g = b("AdminDashboard"), f = /* @__PURE__ */ new Map(), x = /* @__PURE__ */ new WeakMap();
+async function q(t) {
+  const e = new R(t), a = t.apiBasePath ? `${t.apiBasePath}/dashboard` : `${t.basePath}/api/dashboard`, i = document.getElementById("dashboard-export");
   i && i.addEventListener("click", () => window.open(a));
-  const r = R((await (await fetch(a)).json()).widgets || []);
-  for (const [n, s] of Object.entries(r)) {
-    const l = document.querySelector(`[data-area-grid="${n}"]`);
-    l && (l.innerHTML = s.map((d) => e.render(d, n)).join(""));
+  const r = document.querySelector("[data-widget-grid]");
+  if (!r) return;
+  const n = !!document.querySelector("[data-dashboard-readonly]"), s = document.createElement("div");
+  s.className = "mb-4", r.prepend(s);
+  const l = r.querySelector(".dashboard-grid"), d = document.getElementById("save-status");
+  async function c() {
+    s.setAttribute("role", "status"), s.textContent = "Loading dashboard…", l && (l.hidden = !0), d && (d.hidden = !0);
+    try {
+      const h = await fetch(`${a}?view=widgets`);
+      if (!h.ok) throw new Error(`Dashboard request failed (${h.status})`);
+      const u = await h.json();
+      if (!Array.isArray(u?.widgets) || u.widgets.some((p) => !p || typeof p.definition != "string")) throw new Error("Invalid dashboard response");
+      if (!u.widgets.length) {
+        s.textContent = "No widgets to display.";
+        return;
+      }
+      const m = P(u.widgets);
+      for (const p of Array.from(r.querySelectorAll("[data-area-grid]"))) {
+        const y = p.dataset.areaGrid || "";
+        p.innerHTML = (m[y] || []).map((_) => e.render(_, y, n)).join("");
+      }
+    } catch (h) {
+      g.error("Dashboard load failed", h), s.setAttribute("role", "alert"), s.textContent = "Could not load the dashboard. ";
+      const u = document.createElement("button");
+      u.type = "button", u.className = "btn btn-secondary", u.textContent = "Retry", u.addEventListener("click", () => {
+        c();
+      }, { once: !0 }), s.append(u);
+      return;
+    }
+    s.remove(), l && (l.hidden = !1), d && (d.hidden = n), n || await H(a), await V();
   }
-  await G(), await new B({
-    apiEndpoint: a,
-    preferencesEndpoint: `${a}/preferences`,
+  await c();
+}
+async function H(t) {
+  await new L({
+    apiEndpoint: t,
+    preferencesEndpoint: `${t}/preferences`,
     areas: [
       "admin.dashboard.main",
       "admin.dashboard.sidebar",
@@ -543,119 +572,119 @@ async function I(t) {
       hideBtn: ".hide-widget",
       resizeBtn: ".resize-widget"
     },
-    onSave: (n) => {
-      p.debug("Layout saved:", n);
+    onSave: (e) => {
+      g.debug("Layout saved:", e);
     },
-    onError: (n) => {
-      p.error("Widget grid error:", n);
-      const s = document.getElementById("save-status");
-      s && (s.textContent = "Failed to save layout");
+    onError: (e) => {
+      g.error("Widget grid error:", e);
+      const a = document.getElementById("save-status");
+      a && (a.textContent = "Failed to save layout");
     }
   }).init();
 }
-function R(t) {
+function P(t) {
   return t.reduce((e, a) => {
     const i = a.area || "admin.dashboard.main";
     return e[i] || (e[i] = []), e[i].push(a), e;
-  }, {});
+  }, /* @__PURE__ */ Object.create(null));
 }
-function x(t) {
+function S(t) {
   const e = (t || "").trim();
   return e ? e.endsWith("/") ? e : `${e}/` : "/dashboard/assets/echarts/";
 }
-function w(t) {
+function $(t) {
   if (!t) return Promise.resolve();
-  if (v.has(t)) return v.get(t);
+  if (f.has(t)) return f.get(t);
   if (Array.from(document.scripts).find((a) => a.getAttribute("src") === t)) {
     const a = Promise.resolve();
-    return v.set(t, a), a;
+    return f.set(t, a), a;
   }
   const e = new Promise((a, i) => {
     const r = document.createElement("script");
     r.src = t, r.async = !0, r.onload = () => a(), r.onerror = () => {
-      v.delete(t), r.remove(), i(/* @__PURE__ */ new Error(`Failed to load chart asset: ${t}`));
+      f.delete(t), r.remove(), i(/* @__PURE__ */ new Error(`Failed to load chart asset: ${t}`));
     }, document.head.appendChild(r);
   });
-  return v.set(t, e), e;
+  return f.set(t, e), e;
 }
-var H = /* @__PURE__ */ new Set([
+var M = /* @__PURE__ */ new Set([
   "default",
   "light",
   "dark"
 ]);
-function P(t, e) {
+function F(t, e) {
   const a = (t || "").trim();
-  return !a || H.has(a) ? "" : `${x(e)}themes/${a}.js`;
+  return !a || M.has(a) ? "" : `${S(e)}themes/${a}.js`;
 }
-async function q(t, e) {
-  const a = x(e);
+async function G(t, e) {
+  const a = S(e);
   if (!window.echarts) {
     const i = document.querySelector('meta[name="admin-echarts-src"]')?.content.trim();
-    await w(i || `${a}echarts.min.js`);
+    await $(i || `${a}echarts.min.js`);
   }
-  await w(P(t, a));
+  await $(F(t, a));
 }
-function M(t) {
+function U(t) {
   const e = t.querySelector("script[data-chart-options]");
   if (!e?.textContent) return null;
   try {
     return JSON.parse(e.textContent);
   } catch (a) {
-    return p.error("[admin-dashboard] Failed to parse chart options", a), null;
+    return g.error("[admin-dashboard] Failed to parse chart options", a), null;
   }
 }
-function F(t) {
-  const e = (t.dataset.chartId || "").trim(), a = (t.dataset.chartTheme || "westeros").trim(), i = M(t), r = e ? document.getElementById(e) : null, n = window.echarts;
+function J(t) {
+  const e = (t.dataset.chartId || "").trim(), a = (t.dataset.chartTheme || "westeros").trim(), i = U(t), r = e ? document.getElementById(e) : null, n = window.echarts;
   if (!r || !i || !n) return;
   const s = n.getInstanceByDom(r) || n.init(r, a, { renderer: "canvas" });
-  if (s.setOption(i, !0), !y.has(t) && window.ResizeObserver) {
+  if (s.setOption(i, !0), !x.has(t) && window.ResizeObserver) {
     const l = new ResizeObserver(() => {
       try {
         s.resize();
       } catch (d) {
-        p.warn("[admin-dashboard] Chart resize failed", d);
+        g.warn("[admin-dashboard] Chart resize failed", d);
       }
     });
-    l.observe(r), y.set(t, l);
+    l.observe(r), x.set(t, l);
   }
 }
-async function G() {
+async function V() {
   const t = Array.from(document.querySelectorAll("[data-echart-widget]"));
   for (const e of t) {
     const a = (e.dataset.chartTheme || "westeros").trim(), i = e.dataset.chartAssetsHost || "";
     try {
-      await q(a, i), F(e);
+      await G(a, i), J(e);
     } catch (r) {
-      p.error("[admin-dashboard] Failed to hydrate chart widget", r);
+      g.error("[admin-dashboard] Failed to hydrate chart widget", r);
     }
   }
 }
-function Y() {
+function et() {
   const t = document.getElementById("admin-dashboard-config");
   if (!t?.textContent) {
-    p.error("[admin-dashboard] Missing #admin-dashboard-config element");
+    g.error("[admin-dashboard] Missing #admin-dashboard-config element");
     return;
   }
   try {
-    I(JSON.parse(t.textContent)).catch((e) => {
-      p.error("[admin-dashboard] Failed to initialize:", e);
+    q(JSON.parse(t.textContent)).catch((e) => {
+      g.error("[admin-dashboard] Failed to initialize:", e);
     });
   } catch (e) {
-    p.error("[admin-dashboard] Invalid config JSON:", e);
+    g.error("[admin-dashboard] Invalid config JSON:", e);
   }
 }
 export {
-  C as DefaultDragDropBehavior,
-  k as DefaultPersistenceBehavior,
-  N as DefaultResizeBehavior,
-  z as DefaultVisibilityBehavior,
-  B as WidgetGrid,
-  W as WidgetRenderer,
-  Y as bootstrapAdminDashboard,
-  P as echartsThemeScriptURL,
-  G as hydrateCharts,
-  I as initAdminDashboard,
-  M as parseChartOptions
+  z as DefaultDragDropBehavior,
+  B as DefaultPersistenceBehavior,
+  k as DefaultResizeBehavior,
+  j as DefaultVisibilityBehavior,
+  L as WidgetGrid,
+  R as WidgetRenderer,
+  et as bootstrapAdminDashboard,
+  F as echartsThemeScriptURL,
+  V as hydrateCharts,
+  q as initAdminDashboard,
+  U as parseChartOptions
 };
 
 //# sourceMappingURL=index.js.map

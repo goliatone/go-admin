@@ -1,6 +1,9 @@
 package boot
 
-import router "github.com/goliatone/go-router"
+import (
+	"context"
+	router "github.com/goliatone/go-router"
+)
 
 type dashboardPreferencesPermissioner interface {
 	RequirePreferencesPermission(router.Context, string) error
@@ -158,7 +161,15 @@ func dashboardDiagnosticsRoute(ctx BootCtx, binding DashboardBinding, responder 
 
 func dashboardLocale(ctx BootCtx, responder Responder, c router.Context) (string, bool) {
 	if gates := ctx.Gates(); gates != nil {
-		if err := gates.Require(FeatureDashboard); err != nil {
+		var err error
+		if scoped, ok := gates.(interface {
+			RequireContext(context.Context, string) error
+		}); ok {
+			err = scoped.RequireContext(c.Context(), FeatureDashboard)
+		} else {
+			err = gates.Require(FeatureDashboard)
+		}
+		if err != nil {
 			if responder != nil {
 				_ = responder.WriteError(c, err) //nolint:errcheck // legacy best-effort call intentionally does not affect the primary result.
 			}

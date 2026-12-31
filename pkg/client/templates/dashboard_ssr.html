@@ -81,8 +81,6 @@
         exportBtn.addEventListener('click', () => window.open(dashboardApi));
       }
 
-      await hydrateCharts();
-
       const grid = new WidgetGrid({
         apiEndpoint: dashboardApi,
         preferencesEndpoint: `${dashboardApi}/preferences`,
@@ -106,6 +104,7 @@
       });
 
       await grid.init(dashboardState);
+      await hydrateCharts();
     } catch (error) {
       console.error('Failed to initialize dashboard:', error);
     }

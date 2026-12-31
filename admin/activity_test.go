@@ -369,3 +369,31 @@ func TestJobRegistryEmitsActivity(t *testing.T) {
 		}
 	})
 }
+
+func TestActivityFeedRetentionOrder(t *testing.T) {
+	for _, tc := range []struct {
+		feed *ActivityFeed
+		size int
+	}{
+		{NewActivityFeed(), 1000}, {NewActivityFeed(WithActivityRetention(3)), 3}, {NewActivityFeed(WithActivityRetention(0)), 1002},
+	} {
+		ctx := context.Background()
+		for i := 1; i <= 1002; i++ {
+			channel := "other"
+			if i%2 == 1 {
+				channel = "selected"
+			}
+			if err := tc.feed.Record(ctx, ActivityEntry{Channel: channel}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		all, err := tc.feed.List(ctx, 0)
+		if err != nil || len(all) != tc.size || all[0].ID != "1002" || all[1].ID != "1001" {
+			t.Fatalf("retention %d, got %d, %v", tc.size, len(all), err)
+		}
+		match, err := tc.feed.List(ctx, 1, ActivityFilter{Channel: "selected"})
+		if err != nil || len(match) != 1 || match[0].ID != "1001" {
+			t.Fatalf("filtered %v, %v", match, err)
+		}
+	}
+}

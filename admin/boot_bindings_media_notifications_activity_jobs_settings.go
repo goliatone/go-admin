@@ -1004,6 +1004,26 @@ func newActivityBinding(a *Admin) boot.ActivityBinding {
 
 func (aBinding *activityBinding) List(c router.Context) (map[string]any, error) {
 	adminCtx := aBinding.admin.adminContextFromRequest(c, aBinding.admin.config.DefaultLocale)
+	result, err := aBinding.admin.readActivity(adminCtx, func(actor usertypes.ActorRef, scope usertypes.ScopeFilter) (usertypes.ActivityFilter, error) {
+		return parseActivityFilter(c, actor, scope)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"entries": result.entries, "total": result.page.Total,
+		"next_offset": result.page.NextOffset, "has_more": result.page.HasMore,
+	}, nil
+}
+
+type activityReadResult struct {
+	entries []ActivityReadEntry
+	page    usertypes.ActivityPage
+}
+
+// Keep authorization, scope, ingestion policy and masking identical for the
+// Activity page and dashboard. Callers only supply presentation filters.
+func (a *Admin) readActivity(adminCtx AdminContext, criteria func(usertypes.ActorRef, usertypes.ScopeFilter) (usertypes.ActivityFilter, error)) (*activityReadResult, error) {
 	actorCtx, err := authctx.ResolveActorContext(adminCtx.Context)
 	if err != nil {
 		return nil, err
@@ -1015,15 +1035,15 @@ func (aBinding *activityBinding) List(c router.Context) (map[string]any, error) 
 		}
 		return nil, err
 	}
-	if permissionErr := aBinding.admin.requirePermission(adminCtx, aBinding.admin.config.ActivityPermission, "activity"); permissionErr != nil {
+	if permissionErr := a.requirePermission(adminCtx, a.config.ActivityPermission, "activity"); permissionErr != nil {
 		return nil, permissionErr
 	}
-	if aBinding.admin.activityFeed == nil {
+	if a.activityFeed == nil {
 		return nil, FeatureDisabledError{Feature: "activity"}
 	}
 	scope := authctx.ScopeFromActorContext(actorCtx)
-	if aBinding.admin.activityIngestion != nil {
-		trusted, readCtx, guardErr := aBinding.admin.activityIngestionReader(adminCtx.Context)
+	if a.activityIngestion != nil {
+		trusted, readCtx, guardErr := a.activityIngestionReader(adminCtx.Context)
 		if guardErr != nil {
 			return nil, guardErr
 		}
@@ -1031,11 +1051,11 @@ func (aBinding *activityBinding) List(c router.Context) (map[string]any, error) 
 		actorRef = readCtx.Actor
 		scope = readCtx.Scope
 	}
-	filter, err := parseActivityFilter(c, actorRef, scope)
+	filter, err := criteria(actorRef, scope)
 	if err != nil {
 		return nil, err
 	}
-	page, err := aBinding.admin.activityFeed.Query(adminCtx.Context, filter)
+	page, err := a.activityFeed.Query(adminCtx.Context, filter)
 	if err != nil {
 		if isActivityActorContextInvalid(err) {
 			return nil, invalidActivityActorContextDomainError(actorCtx, err)
@@ -1049,17 +1069,12 @@ func (aBinding *activityBinding) List(c router.Context) (map[string]any, error) 
 		Actor: actorRef,
 		Scope: filter.Scope.Clone(),
 	}
-	readCtx, err = aBinding.admin.resolveActivityReadIdentities(adminCtx.Context, readCtx, page)
+	readCtx, err = a.resolveActivityReadIdentities(adminCtx.Context, readCtx, page)
 	if err != nil {
 		return nil, err
 	}
-	page = aBinding.admin.enrichActivityReadPage(adminCtx.Context, readCtx, page)
-	return map[string]any{
-		"entries":     aBinding.admin.entriesFromActivityRecords(adminCtx.Context, readCtx, page.Records),
-		"total":       page.Total,
-		"next_offset": page.NextOffset,
-		"has_more":    page.HasMore,
-	}, nil
+	page = a.enrichActivityReadPage(adminCtx.Context, readCtx, page)
+	return &activityReadResult{page: page, entries: a.entriesFromActivityRecords(adminCtx.Context, readCtx, page.Records)}, nil
 }
 
 func (aBinding *activityBinding) FilterOptions(c router.Context) (any, error) {

@@ -636,3 +636,39 @@ func nestedMap(t *testing.T, payload map[string]any, key string) map[string]any 
 	}
 	return value
 }
+
+func TestConcurrentDashboardReads(t *testing.T) {
+	cfg := Config{
+		BasePath:      "/admin",
+		DefaultLocale: "en",
+	}
+	adm := mustNewAdmin(t, cfg, Dependencies{FeatureGate: featureGateFromKeys(FeatureDashboard, FeatureCMS, FeaturePreferences)})
+	adm.WithAuthorizer(allowAll{})
+	renderer := noopDashboardRenderer{}
+	adm.Dashboard().WithRenderer(renderer)
+
+	server := router.NewHTTPServer()
+	if err := adm.Initialize(server.Router()); err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+
+	start := make(chan struct{})
+	results := make(chan int, 8)
+	for i := range 8 {
+		go func() {
+			path := []string{"/admin/api/dashboard?locale=es", "/admin/dashboard", "/admin/api/dashboard?view=widgets"}[i%3]
+			r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+			r.Header.Set("X-User-ID", "user-1")
+			rr := httptest.NewRecorder()
+			<-start
+			server.WrappedRouter().ServeHTTP(rr, r)
+			results <- rr.Code
+		}()
+	}
+	close(start)
+	for range 8 {
+		if status := <-results; status != 200 {
+			t.Errorf("got %d", status)
+		}
+	}
+}
