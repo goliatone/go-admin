@@ -30,15 +30,18 @@ type editorialTextarea struct{ Name, Label, Value string }
 func editorialTextareas(properties, values map[string]any) []editorialTextarea {
 	var fields []editorialTextarea
 	for name, raw := range properties {
-		prop, _ := raw.(map[string]any)
-		if prop["type"] != "string" || prop["x-formgen:widget"] != "textarea" || prop["readOnly"] == true || prop["writeOnly"] == true {
+		prop, ok := raw.(map[string]any)
+		if !ok || prop["type"] != "string" || prop["x-formgen:widget"] != "textarea" || prop["readOnly"] == true || prop["writeOnly"] == true {
 			continue
 		}
-		label, _ := prop["title"].(string)
-		if label == "" {
+		label, ok := prop["title"].(string)
+		if !ok || label == "" {
 			label = name
 		}
-		value, _ := values[name].(string)
+		value, ok := values[name].(string)
+		if !ok {
+			value = ""
+		}
 		fields = append(fields, editorialTextarea{name, label, value})
 		delete(properties, name)
 	}
@@ -65,18 +68,7 @@ func (h *contentEntryHandlers) renderForm(
 	baseSlug := contentTypeSlug(contentType, panelName)
 	routes := newContentEntryRoutes(h.cfg.BasePath, baseSlug, adminCtx.Channel)
 	resourceItem = contentEntryAttachTranslationLocaleLinks(resourceItem, routes, isEdit, h.translationUX && contentEntryPanelSupportsTranslationUX(panel))
-	translationState := contentEntryTranslationStateFromRecord(resourceItem)
-	formAction := routes.create()
-	if panel.HasEditorialBinding() && !isEdit && adminCtx.Locale != "" {
-		formAction = appendQueryParam(formAction, "locale", adminCtx.Locale)
-	}
-	if isEdit {
-		id := strings.TrimSpace(c.Param("id"))
-		formAction = routes.update(id)
-		if locale := contentEntryRequestedLocale(c, translationState.RequestedLocale); locale != "" {
-			formAction = appendQueryParam(formAction, "locale", locale)
-		}
-	}
+	formAction := routes.formAction(c, panel, adminCtx, resourceItem, isEdit)
 	schema := contentTypeSchema(contentType, panel)
 	if schema == nil {
 		return admin.ErrNotFound
@@ -94,7 +86,7 @@ func (h *contentEntryHandlers) renderForm(
 	var textareas []editorialTextarea
 	if panel.HasEditorialBinding() {
 		schema = deepCloneAnyMap(schema)
-		properties, _ := schema["properties"].(map[string]any)
+		properties := editorialProperties(schema)
 		delete(properties, "status")
 		delete(properties, "locale")
 		if isEdit {
@@ -1401,4 +1393,27 @@ func defaultLocaleValue(value string, fallback string) string {
 		return strings.TrimSpace(fallback)
 	}
 	return "en"
+}
+
+func editorialProperties(schema map[string]any) map[string]any {
+	if fields, ok := schema["properties"].(map[string]any); ok {
+		return fields
+	}
+	return nil
+}
+
+func (routes contentEntryRoutes) formAction(c router.Context, panel *admin.Panel, adminCtx admin.AdminContext, resourceItem map[string]any, isEdit bool) string {
+	formAction := routes.create()
+	if panel.HasEditorialBinding() && !isEdit && adminCtx.Locale != "" {
+		formAction = appendQueryParam(formAction, "locale", adminCtx.Locale)
+	}
+	if isEdit {
+		translationState := contentEntryTranslationStateFromRecord(resourceItem)
+		id := strings.TrimSpace(c.Param("id"))
+		formAction = routes.update(id)
+		if locale := contentEntryRequestedLocale(c, translationState.RequestedLocale); locale != "" {
+			formAction = appendQueryParam(formAction, "locale", locale)
+		}
+	}
+	return formAction
 }

@@ -151,7 +151,10 @@ func WithNavPlacements(ctx router.ViewContext, adm *admin.Admin, cfg admin.Confi
 	applySidebarCompositionViewContext(ctx, cfg)
 	ctx = withExternalAssetViewContext(ctx, cfg)
 	ctx = WithFeatureTemplateContext(ctx, reqCtx, scopeData, map[string]bool{})
-	caps, _ := ctx["translation_capabilities"].(map[string]any)
+	caps, ok := ctx["translation_capabilities"].(map[string]any)
+	if !ok {
+		caps = nil
+	}
 	exposure := translationExposure(caps)
 	navItems := buildNavItems(adm, cfg, placements, placement, reqCtx, active, exposure)
 	ctx["nav_items"] = navItems

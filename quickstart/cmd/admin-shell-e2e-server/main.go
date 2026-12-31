@@ -50,32 +50,7 @@ func main() {
 	}))
 	routes.Get("/healthz", func(c router.Context) error { return c.SendString("ok") })
 	// Read-only publishing states. No CMS, command bus or operator credentials.
-	routes.Get("/admin/website/builds", func(c router.Context) error {
-		state := c.Query("state")
-		if state == "" {
-			state = "active"
-		}
-		v, ok := site.ExampleWebsiteViews("/admin")[state]
-		if !ok {
-			return admin.ErrNotFound
-		}
-		view := shellViewContext(adm, c, "Builds", "website")
-		view["website"] = v
-		if c.Query("entry") == "1" {
-			view["editorial"] = true
-			view["is_edit"] = true
-			view["editor_locale"] = v.Locale
-			view["editor_reload"] = "/admin/website/builds?entry=1&state=submit"
-			view["form_action"] = "/admin/content/guides/guide"
-			view["form_html"] = `<label>Title <input name="title" value="Guide"></label>`
-			return c.Render("resources/content/form", view)
-		}
-		if err := c.Render("resources/website/builds", view); err != nil {
-			log.Printf("render website builds: %v", err)
-			return err
-		}
-		return nil
-	})
+	routes.Get("/admin/website/builds", websiteBuildsHandler(adm))
 	routes.Get("/admin/users", func(c router.Context) error {
 		view := shellViewContext(adm, c, "Users", "users")
 		view["resource"] = "users"
@@ -377,5 +352,34 @@ func serveUntilSignal(server interface {
 		return errors.Join(err, serveErr)
 	case <-shutdownCtx.Done():
 		return errors.Join(err, shutdownCtx.Err())
+	}
+}
+
+func websiteBuildsHandler(adm *admin.Admin) router.HandlerFunc {
+	return func(c router.Context) error {
+		state := c.Query("state")
+		if state == "" {
+			state = "active"
+		}
+		v, ok := site.ExampleWebsiteViews("/admin")[state]
+		if !ok {
+			return admin.ErrNotFound
+		}
+		view := shellViewContext(adm, c, "Builds", "website")
+		view["website"] = v
+		if c.Query("entry") == "1" {
+			view["editorial"] = true
+			view["is_edit"] = true
+			view["editor_locale"] = v.Locale
+			view["editor_reload"] = "/admin/website/builds?entry=1&state=submit"
+			view["form_action"] = "/admin/content/guides/guide"
+			view["form_html"] = `<label>Title <input name="title" value="Guide"></label>`
+			return c.Render("resources/content/form", view)
+		}
+		if err := c.Render("resources/website/builds", view); err != nil {
+			log.Printf("render website builds: %v", err)
+			return err
+		}
+		return nil
 	}
 }

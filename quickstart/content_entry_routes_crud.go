@@ -205,44 +205,23 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 		return fallbackErr
 	}
 	schema := contentTypeSchema(contentType, panel)
-	record, err := h.parseFormPayload(c, schema)
+	record, err := h.parseUpdateRecord(c, schema)
 	if err != nil {
 		return err
 	}
-	if locale := strings.TrimSpace(anyToString(record["locale"])); locale == "" {
-		record["locale"] = defaultLocaleValue("", h.cfg.DefaultLocale)
+	routes := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
+	if handled, actionErr := runEditorialAction(c, panel, adminCtx, routes, id, record); handled {
+		return actionErr
+	}
+	record, err = h.applyFormUpdateIntent(c, contentType, schema, existingRecord, record)
+	if err != nil {
+		return err
 	}
 	if panel.HasEditorialBinding() {
-		target := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
-		reload := appendQueryParam(target.edit(id), "locale", adminCtx.Locale)
-		if action, _ := record["website_action"].(string); action != "" {
-			result, err := panel.RunAction(adminCtx, action, map[string]any{"expected": record["expected"], "revision": record["revision"]}, []string{id})
-			if err != nil {
-				return editorialFormError(c, reload, err)
-			}
-			return editorialRedirect(c, result, reload)
-		}
-	}
-	uiSchema := contentTypeUISchema(contentType)
-	capabilities := contentTypeCapabilities(contentType)
-	intentPolicy := contentEntryUpdateIntentPolicy(schema, uiSchema, capabilities, h.updateIntent)
-	if len(intentPolicy.Arrays) > 0 {
-		if isJSONRequest(c) {
-			return goerrors.New("content-entry update intent is not supported for JSON requests", goerrors.CategoryValidation).
-				WithCode(http.StatusBadRequest).
-				WithTextCode("INVALID_FORM")
-		}
-		record, err = contentEntryApplyUpdateIntent(record, existingRecord, schema, uiSchema, capabilities, h.updateIntent)
-		if err != nil {
-			return err
-		}
-	}
-	if panel.HasEditorialBinding() {
-		target := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
-		reload := appendQueryParam(target.edit(id), "locale", adminCtx.Locale)
-		result, err := panel.Update(adminCtx, id, editorialPayload(record, schema))
-		if err != nil {
-			return editorialFormError(c, reload, err)
+		reload := appendQueryParam(routes.edit(id), "locale", adminCtx.Locale)
+		result, updateErr := panel.Update(adminCtx, id, editorialPayload(record, schema))
+		if updateErr != nil {
+			return editorialFormError(c, reload, updateErr)
 		}
 		return editorialRedirect(c, result, reload)
 	}
@@ -251,13 +230,16 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 		return contentEntryRouteError(panelName, "update record", id, err)
 	}
 	requestedLocale := contentEntryRequestedLocale(c, existingTranslationState.RequestedLocale)
-	if target := canonicalPanelMutationRedirectTarget(entryMode, canonicalPath, adminCtx.Channel, map[string]string{
+	return routes.redirectAfterUpdate(c, entryMode, canonicalPath, adminCtx.Channel, requestedLocale, updated)
+}
+
+func (routes contentEntryRoutes) redirectAfterUpdate(c router.Context, entryMode admin.PanelEntryMode, canonicalPath, channel, requestedLocale string, updated map[string]any) error {
+	if target := canonicalPanelMutationRedirectTarget(entryMode, canonicalPath, channel, map[string]string{
 		"locale": requestedLocale,
 		"saved":  "1",
 	}); target != "" {
 		return c.Redirect(target)
 	}
-	routes := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
 	if updatedID := strings.TrimSpace(anyToString(updated["id"])); updatedID != "" {
 		target := routes.edit(updatedID)
 		if requestedLocale != "" {
@@ -396,7 +378,7 @@ func contentEntryValues(record map[string]any) map[string]any {
 
 func editorialPayload(record, schema map[string]any) map[string]any {
 	fields := map[string]any{}
-	properties, _ := schema["properties"].(map[string]any)
+	properties := editorialProperties(schema)
 	for key := range properties {
 		// Slug is hidden during edits. Keep its schema declaration so the
 		// adapter can fill a new translation from the current entry.
@@ -426,4 +408,44 @@ func editorialFormError(c router.Context, reload string, err error) error {
 	c.SetHeader("Cache-Control", "private, no-store")
 	c.SetHeader("Content-Type", "text/html; charset=utf-8")
 	return c.Status(http.StatusConflict).SendString(`<p role="alert">This revision has changed. <a href="` + html.EscapeString(reload) + `">Reload</a> and review the newer revision before trying again.</p>`)
+}
+
+func (h *contentEntryHandlers) applyFormUpdateIntent(c router.Context, contentType *admin.CMSContentType, schema, existingRecord, record map[string]any) (map[string]any, error) {
+	uiSchema := contentTypeUISchema(contentType)
+	capabilities := contentTypeCapabilities(contentType)
+	intentPolicy := contentEntryUpdateIntentPolicy(schema, uiSchema, capabilities, h.updateIntent)
+
+	if len(intentPolicy.Arrays) == 0 {
+		return record, nil
+	}
+	if isJSONRequest(c) {
+		return nil, goerrors.New("content-entry update intent is not supported for JSON requests", goerrors.CategoryValidation).
+			WithCode(http.StatusBadRequest).
+			WithTextCode("INVALID_FORM")
+	}
+	return contentEntryApplyUpdateIntent(record, existingRecord, schema, uiSchema, capabilities, h.updateIntent)
+}
+
+func (h *contentEntryHandlers) parseUpdateRecord(c router.Context, schema map[string]any) (map[string]any, error) {
+	record, err := h.parseFormPayload(c, schema)
+	if err != nil {
+		return nil, err
+	}
+	if locale := strings.TrimSpace(anyToString(record["locale"])); locale == "" {
+		record["locale"] = defaultLocaleValue("", h.cfg.DefaultLocale)
+	}
+	return record, nil
+}
+
+func runEditorialAction(c router.Context, panel *admin.Panel, adminCtx admin.AdminContext, routes contentEntryRoutes, id string, record map[string]any) (bool, error) {
+	action, ok := record["website_action"].(string)
+	if !panel.HasEditorialBinding() || !ok || action == "" {
+		return false, nil
+	}
+	reload := appendQueryParam(routes.edit(id), "locale", adminCtx.Locale)
+	result, err := panel.RunAction(adminCtx, action, map[string]any{"expected": record["expected"], "revision": record["revision"]}, []string{id})
+	if err != nil {
+		return true, editorialFormError(c, reload, err)
+	}
+	return true, editorialRedirect(c, result, reload)
 }
