@@ -53,58 +53,20 @@ func Open(ctx context.Context, c Config) (*Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.Root == "" || c.Scope.Site == "" || c.Scope.Channel == "" || len(c.Locales) == 0 || c.Render == nil || (c.Mode != Local && c.Mode != ExportOnly) {
-		return nil, errors.New("incomplete publisher settings")
-	}
-	if c.Mode == Local && (c.FirstPublication || c.Baseline != nil || c.BaselineDigest != "") {
-		return nil, errors.New("local publisher owns baseline")
-	}
-	for _, v := range []string{c.Versions.Schema, c.Versions.Configuration, c.Versions.Theme, c.Versions.Renderer} {
-		if !validID(v) {
-			return nil, errors.New("expected SHA-256 version identifiers")
-		}
+	if err = validatePublisherConfig(c); err != nil {
+		return nil, err
 	}
 	c.Locales = sorted(c.Locales)
-	for i, l := range c.Locales {
-		if l == "" || i > 0 && l == c.Locales[i-1] {
-			return nil, errors.New("invalid locales")
-		}
+	if err = validateSitePaths(&c); err != nil {
+		return nil, err
 	}
-	for _, r := range c.Reserved {
-		if !routeOK(r) || r == "/" {
-			return nil, errors.New("invalid reserved prefix")
-		}
-	}
-	host := map[string][]string{}
-	for r, ids := range c.HostRoutes {
-		if !routeOK(r) {
-			return nil, errors.New("invalid host route")
-		}
-		host[r] = sorted(ids)
-	}
-	c.HostRoutes = host
-	policy, err := canonical([]any{sorted(c.Reserved), host, c.ApprovedRedirects, sorted(c.ApprovedRetirements), c.AllowEmpty})
+	policy, err := canonical([]any{sorted(c.Reserved), c.HostRoutes, c.ApprovedRedirects, sorted(c.ApprovedRetirements), c.AllowEmpty})
 	if err != nil {
 		return nil, err
 	}
-	root, err := filepath.Abs(c.Root)
+	root, err := publisherDirectory(c)
 	if err != nil {
 		return nil, err
-	}
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() {
-		return nil, errors.New("create a private publisher directory first")
-	}
-	scope, _ := canonical(c.Scope)
-	root = filepath.Join(root, Digest(scope))
-	for _, dir := range []string{root, filepath.Join(root, "candidates")} {
-		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-			return nil, err
-		}
-		info, err := os.Lstat(dir)
-		if err != nil || !info.IsDir() {
-			return nil, errors.New("unsafe publisher directory")
-		}
 	}
 	p := &Publisher{cfg: c, root: root, mount: base.Path, policy: Digest(policy), base: base}
 	p.syncPath = p.syncLocalPath
@@ -210,4 +172,67 @@ func (p *Publisher) stage(ctx context.Context, archive []byte) (string, descript
 	}
 	m = Manifest{format, d.Scope, Digest(archive), d.Versions.Theme, d.BaselineDigest, d.Input.ExpiresAt, files, d.Input.Redirects}
 	return dir, d, m, nil
+}
+
+func validatePublisherConfig(c Config) error {
+	if c.Root == "" || c.Scope.Site == "" || c.Scope.Channel == "" || len(c.Locales) == 0 || c.Render == nil || (c.Mode != Local && c.Mode != ExportOnly) {
+		return errors.New("incomplete publisher settings")
+	}
+	if c.Mode == Local && (c.FirstPublication || c.Baseline != nil || c.BaselineDigest != "") {
+		return errors.New("local publisher owns baseline")
+	}
+	for _, v := range []string{c.Versions.Schema, c.Versions.Configuration, c.Versions.Theme, c.Versions.Renderer} {
+		if !validID(v) {
+			return errors.New("expected SHA-256 version identifiers")
+		}
+	}
+	return nil
+}
+
+func validateSitePaths(c *Config) error {
+	for i, l := range c.Locales {
+		if l == "" || i > 0 && l == c.Locales[i-1] {
+			return errors.New("invalid locales")
+		}
+	}
+	for _, r := range c.Reserved {
+		if !routeOK(r) || r == "/" {
+			return errors.New("invalid reserved prefix")
+		}
+	}
+	host := map[string][]string{}
+	for r, ids := range c.HostRoutes {
+		if !routeOK(r) {
+			return errors.New("invalid host route")
+		}
+		host[r] = sorted(ids)
+	}
+	c.HostRoutes = host
+	return nil
+}
+
+func publisherDirectory(c Config) (string, error) {
+	root, err := filepath.Abs(c.Root)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("create a private publisher directory first")
+	}
+	scope, err := canonical(c.Scope)
+	if err != nil {
+		return "", err
+	}
+	root = filepath.Join(root, Digest(scope))
+	for _, dir := range []string{root, filepath.Join(root, "candidates")} {
+		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return "", errors.New("unsafe publisher directory")
+		}
+	}
+	return root, nil
 }

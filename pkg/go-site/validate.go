@@ -52,37 +52,12 @@ func pageLinks(data []byte, route string) ([]string, []reference, error) {
 		if node.Data == "base" {
 			return nil, nil, errors.New("base element overrides site routes")
 		}
-		for _, a := range node.Attr {
-			switch a.Key {
-			case "id":
-				if a.Val != "" {
-					ids = append(ids, a.Val)
-				}
-			case "name":
-				if node.Data == "a" {
-					ids = append(ids, a.Val)
-				}
-			case "src", "href", "poster", "action", "formaction", "cite":
-				refs = append(refs, reference{
-					source: route, target: a.Val,
-					navigation: a.Key == "href" && (node.Data == "a" || node.Data == "area"),
-					stylesheet: a.Key == "href" && stylesheetLink(node),
-					image:      a.Key == "poster" || a.Key == "src" && node.Data == "img" || a.Key == "href" && node.Data == "image",
-				})
-			case "srcset", "imagesrcset":
-				for _, candidate := range strings.Split(a.Val, ",") {
-					fields := strings.Fields(candidate)
-					if len(fields) == 0 {
-						return nil, nil, errors.New("empty image candidate")
-					}
-					refs = append(refs, reference{source: route, target: fields[0], image: true})
-				}
-			case "http-equiv":
-				if node.Data == "meta" && strings.EqualFold(strings.TrimSpace(a.Val), "refresh") {
-					return nil, nil, errors.New("use an approved redirect")
-				}
-			}
+		anchors, links, parseErr := elementLinks(node, route)
+		if parseErr != nil {
+			return nil, nil, parseErr
 		}
+		ids = append(ids, anchors...)
+		refs = append(refs, links...)
 	}
 	return ids, refs, nil
 }
@@ -114,12 +89,15 @@ func (p *Publisher) references(ctx context.Context, dir string, m Manifest, in B
 		}
 		route := p.mount + f.Route
 		routes[route] = nil
-		media[route], _, _ = mime.ParseMediaType(f.MediaType) // validated by fileShape
+		media[route], _, err = mime.ParseMediaType(f.MediaType)
+		if err != nil {
+			return err
+		}
 		switch {
 		case f.Page:
-			ids, links, err := pageLinks(data, route)
-			if err != nil {
-				return fmt.Errorf("parse %q: %w", route, err)
+			ids, links, parseErr := pageLinks(data, route)
+			if parseErr != nil {
+				return fmt.Errorf("parse %q: %w", route, parseErr)
 			}
 			pages[route] = true
 			routes[route] = ids
@@ -135,81 +113,48 @@ func (p *Publisher) references(ctx context.Context, dir string, m Manifest, in B
 			}
 		}
 	}
-	if in.Sitemap {
-		var doc struct {
-			XMLName   xml.Name `xml:"urlset"`
-			Locations []string `xml:"url>loc"`
-		}
-		if xml.Unmarshal(sitemap, &doc) != nil {
-			return errors.New("invalid sitemap")
-		}
-		for _, loc := range doc.Locations {
-			if !expected[loc] {
-				return errors.New("unexpected sitemap entry")
-			}
-			delete(expected, loc)
-		}
-		if len(expected) > 0 {
-			return errors.New("missing sitemap entry")
-		}
+	if err := checkSitemap(in.Sitemap, sitemap, expected); err != nil {
+		return err
 	}
+	return p.checkLinks(refs, in.SearchURLs, m, routes, pages, media)
+}
+
+func checkSitemap(enabled bool, sitemap []byte, expected map[string]bool) error {
+	if !enabled {
+		return nil
+	}
+	var doc struct {
+		XMLName   xml.Name `xml:"urlset"`
+		Locations []string `xml:"url>loc"`
+	}
+	if xml.Unmarshal(sitemap, &doc) != nil {
+		return errors.New("invalid sitemap")
+	}
+	for _, loc := range doc.Locations {
+		if !expected[loc] {
+			return errors.New("unexpected sitemap entry")
+		}
+		delete(expected, loc)
+	}
+	if len(expected) > 0 {
+		return errors.New("missing sitemap entry")
+	}
+	return nil
+}
+
+func (p *Publisher) checkLinks(refs []reference, searchURLs []string, m Manifest, routes map[string][]string, pages map[string]bool, media map[string]string) error {
 	resolve := func(link reference, search bool) error {
-		raw := strings.TrimSpace(link.target)
-		if raw == "" || strings.Contains(raw, "\\") || strings.HasPrefix(raw, "//") || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
-			return errors.New("empty or unsafe URL")
+		dest, err := p.resolveLink(link, search)
+		if err != nil || dest == nil {
+			return err
 		}
-		u, err := url.Parse(raw)
-		if err != nil || u.User != nil {
-			return errors.New("invalid URL")
-		}
-		switch u.Scheme {
-		case "mailto", "tel":
-			if link.navigation && !search {
-				return nil
-			}
-			return errors.New("non-web asset URL")
-		case "http", "https":
-			if u.Hostname() == "" {
-				return errors.New("missing hostname")
-			}
-			if !strings.EqualFold(u.Hostname(), p.base.Hostname()) || (u.Scheme == p.base.Scheme && effectivePort(u) != effectivePort(p.base)) {
-				if search {
-					return errors.New("external search result")
-				}
-				return nil
-			}
-			if u.Scheme != p.base.Scheme {
-				return errors.New("wrong scheme")
-			}
-		case "":
-		default:
-			return errors.New("unsafe URL scheme")
-		}
-		// Literal UTF-8 sets RawPath to Path. Encoded aliases differ from
-		// Path, while canonical escapes leave RawPath empty.
-		if (u.RawPath != "" && u.RawPath != u.Path) || strings.ContainsAny(u.Path, "%\\") || strings.Contains(u.Path, "//") {
-			return errors.New("noncanonical URL")
-		}
-		base := *p.base
-		base.Path = link.source
-		dest := base.ResolveReference(u)
-		route := dest.Path
-		for strings.HasPrefix(route, p.mount+"/") {
-			next, ok := m.Redirects[strings.TrimPrefix(route, p.mount)]
-			if !ok {
-				break
-			}
-			route = p.mount + next
-		}
+		route := p.followRedirects(dest.Path, m.Redirects)
 		anchors, ok := routes[route]
 		if !ok || search && !pages[route] {
 			return fmt.Errorf("missing destination %q", route)
 		}
-		if link.stylesheet && media[route] != "text/css" {
-			return fmt.Errorf("expected stylesheet at %q", route)
-		}
-		if link.image && !strings.HasPrefix(media[route], "image/") {
-			return fmt.Errorf("expected image at %q", route)
+		if err = link.checkMedia(route, media[route]); err != nil {
+			return err
 		}
 		if dest.Fragment != "" && !slices.Contains(anchors, dest.Fragment) {
 			return fmt.Errorf("missing fragment on %q", route)
@@ -221,10 +166,123 @@ func (p *Publisher) references(ctx context.Context, dir string, m Manifest, in B
 			return fmt.Errorf("link from %q: %w", link.source, err)
 		}
 	}
-	for _, raw := range in.SearchURLs {
+	for _, raw := range searchURLs {
 		if err := resolve(reference{source: p.mount + "/", target: raw}, true); err != nil {
 			return fmt.Errorf("search: %w", err)
 		}
+	}
+	return nil
+}
+
+func elementLinks(node *html.Node, route string) ([]string, []reference, error) {
+	var ids []string
+	var refs []reference
+	for _, a := range node.Attr {
+		switch a.Key {
+		case "id":
+			if a.Val != "" {
+				ids = append(ids, a.Val)
+			}
+		case "name":
+			if node.Data == "a" {
+				ids = append(ids, a.Val)
+			}
+		case "src", "href", "poster", "action", "formaction", "cite":
+			refs = append(refs, attributeLink(node, a, route))
+		case "srcset", "imagesrcset":
+			for _, candidate := range strings.Split(a.Val, ",") {
+				fields := strings.Fields(candidate)
+				if len(fields) == 0 {
+					return nil, nil, errors.New("empty image candidate")
+				}
+				refs = append(refs, reference{source: route, target: fields[0], image: true})
+			}
+		case "http-equiv":
+			if node.Data == "meta" && strings.EqualFold(strings.TrimSpace(a.Val), "refresh") {
+				return nil, nil, errors.New("use an approved redirect")
+			}
+		}
+	}
+	return ids, refs, nil
+}
+
+func attributeLink(node *html.Node, a html.Attribute, route string) reference {
+	return reference{
+		source: route, target: a.Val,
+		navigation: a.Key == "href" && (node.Data == "a" || node.Data == "area"),
+		stylesheet: a.Key == "href" && stylesheetLink(node),
+		image:      a.Key == "poster" || a.Key == "src" && node.Data == "img" || a.Key == "href" && node.Data == "image",
+	}
+}
+
+func (p *Publisher) resolveLink(link reference, search bool) (*url.URL, error) {
+	raw := strings.TrimSpace(link.target)
+	if raw == "" || strings.Contains(raw, "\\") || strings.HasPrefix(raw, "//") || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return nil, errors.New("empty or unsafe URL")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil {
+		return nil, errors.New("invalid URL")
+	}
+
+	local, err := p.localLink(u, link.navigation, search)
+	if err != nil || !local {
+		return nil, err
+	}
+	// Literal UTF-8 sets RawPath to Path. Encoded aliases differ from
+	// Path, while canonical escapes leave RawPath empty.
+	if (u.RawPath != "" && u.RawPath != u.Path) || strings.ContainsAny(u.Path, "%\\") || strings.Contains(u.Path, "//") {
+		return nil, errors.New("noncanonical URL")
+	}
+	base := *p.base
+	base.Path = link.source
+	return base.ResolveReference(u), nil
+}
+
+func (p *Publisher) localLink(u *url.URL, navigation, search bool) (bool, error) {
+	switch u.Scheme {
+	case "mailto", "tel":
+		if navigation && !search {
+			return false, nil
+		}
+		return false, errors.New("non-web asset URL")
+	case "http", "https":
+		if u.Hostname() == "" {
+			return false, errors.New("missing hostname")
+		}
+		if !strings.EqualFold(u.Hostname(), p.base.Hostname()) || (u.Scheme == p.base.Scheme && effectivePort(u) != effectivePort(p.base)) {
+			if search {
+				return false, errors.New("external search result")
+			}
+			return false, nil
+		}
+		if u.Scheme != p.base.Scheme {
+			return false, errors.New("wrong scheme")
+		}
+	case "":
+	default:
+		return false, errors.New("unsafe URL scheme")
+	}
+	return true, nil
+}
+
+func (p *Publisher) followRedirects(route string, redirects map[string]string) string {
+	for strings.HasPrefix(route, p.mount+"/") {
+		next, ok := redirects[strings.TrimPrefix(route, p.mount)]
+		if !ok {
+			break
+		}
+		route = p.mount + next
+	}
+	return route
+}
+
+func (link reference) checkMedia(route, mediaType string) error {
+	if link.stylesheet && mediaType != "text/css" {
+		return fmt.Errorf("expected stylesheet at %q", route)
+	}
+	if link.image && !strings.HasPrefix(mediaType, "image/") {
+		return fmt.Errorf("expected image at %q", route)
 	}
 	return nil
 }

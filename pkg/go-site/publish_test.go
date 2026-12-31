@@ -73,12 +73,12 @@ func TestTransitions(t *testing.T) {
 	}
 	checkHistory := func() {
 		t.Helper()
-		reopened, err := site.Open(ctx, cfg)
-		check(err)
-		first, err := reopened.Verify(ctx, a.ID)
-		check(err)
-		second, err := reopened.Verify(ctx, b.ID)
-		check(err)
+		reopened, verifyErr := site.Open(ctx, cfg)
+		check(verifyErr)
+		first, verifyErr := reopened.Verify(ctx, a.ID)
+		check(verifyErr)
+		second, verifyErr := reopened.Verify(ctx, b.ID)
+		check(verifyErr)
 		if first.PredecessorID != "" || second.PredecessorID != a.ID {
 			t.Fatal("inspection used live state instead of the original comparison")
 		}

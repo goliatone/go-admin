@@ -108,6 +108,9 @@ func fileShape(f File) error {
 	if err != nil || strings.ContainsAny(f.MediaType, "\r\n") {
 		return errors.New("invalid media type")
 	}
+	return checkFileType(f, mt)
+}
+func checkFileType(f File, mt string) error {
 	if f.Page {
 		if f.Path != pagePath(f.Route) || mt != "text/html" || f.Immutable {
 			return errors.New("invalid page")
@@ -144,6 +147,85 @@ func checkNames(files []File, redirects map[string]string) error {
 			}
 		}
 	}
+	if err := checkRedirects(routes, redirects); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if f.Page && routes["/"+f.Path] {
+			return errors.New("storage alias collision")
+		}
+	}
+	return nil
+}
+
+func (p *Publisher) preflight(d descriptor) ([]File, error) {
+	in := d.Input
+	if d.Scope != p.cfg.Scope || !slices.Equal(d.Locales, p.cfg.Locales) || d.Versions != p.cfg.Versions || d.PolicyDigest != p.policy || in.Cutoff.IsZero() || (!in.ExpiresAt.IsZero() && !in.ExpiresAt.After(in.Cutoff)) {
+		return nil, errors.New("incompatible settings or publication window")
+	}
+	if err := checkBaseline(d); err != nil {
+		return nil, err
+	}
+	if len(in.Targets) == 0 && !p.cfg.AllowEmpty {
+		return nil, errors.New("empty publication not authorized")
+	}
+	files, pages, err := publicationFiles(d)
+	if err != nil {
+		return nil, err
+	}
+	if err = p.checkRoutes(files, in); err != nil {
+		return nil, err
+	}
+	if err = p.checkRetirements(d.Baseline, in, pages); err != nil {
+		return nil, err
+	}
+	return ordered(files), nil
+}
+
+func compare(old, next Inventory) Diff {
+	type entry struct {
+		file     File
+		redirect string
+	}
+	inventory := func(inv Inventory) map[string]entry {
+		entries := map[string]entry{}
+		for _, f := range inv.Files {
+			entries[f.Route] = entry{file: f}
+		}
+		for from, to := range inv.Redirects {
+			entries[from] = entry{redirect: to}
+		}
+		return entries
+	}
+	a, b := inventory(old), inventory(next)
+	var d Diff
+	for r, id := range b {
+		if prev, ok := a[r]; !ok {
+			d.Added = append(d.Added, r)
+		} else if prev != id {
+			d.Changed = append(d.Changed, r)
+		}
+	}
+	for r := range a {
+		if _, ok := b[r]; !ok {
+			d.Removed = append(d.Removed, r)
+		}
+	}
+	slices.Sort(d.Added)
+	slices.Sort(d.Changed)
+	slices.Sort(d.Removed)
+	return d
+}
+
+func baseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#%") || (u.Path != "" && (!routeOK(u.Path) || u.Path == "/")) || u.String() != raw {
+		return nil, errors.New("invalid canonical base URL")
+	}
+	return u, nil
+}
+
+func checkRedirects(routes map[string]bool, redirects map[string]string) error {
 	for from, to := range redirects {
 		if !routeOK(from) || !routeOK(to) || routes[from] {
 			return errors.New("invalid redirect")
@@ -163,35 +245,28 @@ func checkNames(files []File, redirects map[string]string) error {
 			dest = next
 		}
 	}
-	for _, f := range files {
-		if f.Page && routes["/"+f.Path] {
-			return errors.New("storage alias collision")
-		}
+	return nil
+}
+
+func checkBaseline(d descriptor) error {
+	prior := d.Baseline
+	sum, err := InventoryDigest(prior)
+	if err != nil || sum != d.BaselineDigest || prior.Scope != d.Scope || (prior.SourceID == "" && (len(prior.Files)+len(prior.Redirects) != 0)) || (prior.SourceID != "" && !validID(prior.SourceID)) {
+		return errors.New("invalid baseline")
+	}
+	if err = checkNames(prior.Files, prior.Redirects); err != nil {
+		return fmt.Errorf("baseline: %w", err)
 	}
 	return nil
 }
 
-func (p *Publisher) preflight(d descriptor) ([]File, error) {
+func publicationFiles(d descriptor) ([]File, map[string]bool, error) {
 	in := d.Input
-	if d.Scope != p.cfg.Scope || !slices.Equal(d.Locales, p.cfg.Locales) || d.Versions != p.cfg.Versions || d.PolicyDigest != p.policy || in.Cutoff.IsZero() || (!in.ExpiresAt.IsZero() && !in.ExpiresAt.After(in.Cutoff)) {
-		return nil, errors.New("incompatible settings or publication window")
-	}
-	prior := d.Baseline
-	sum, err := InventoryDigest(prior)
-	if err != nil || sum != d.BaselineDigest || prior.Scope != d.Scope || (prior.SourceID == "" && (len(prior.Files)+len(prior.Redirects) != 0)) || (prior.SourceID != "" && !validID(prior.SourceID)) {
-		return nil, errors.New("invalid baseline")
-	}
-	if err := checkNames(prior.Files, prior.Redirects); err != nil {
-		return nil, fmt.Errorf("baseline: %w", err)
-	}
-	if len(in.Targets) == 0 && !p.cfg.AllowEmpty {
-		return nil, errors.New("empty publication not authorized")
-	}
 	var files []File
 	pages := map[string]bool{}
 	for _, t := range in.Targets {
 		if !slices.Contains(d.Locales, t.Locale) {
-			return nil, errors.New("unknown locale")
+			return nil, nil, errors.New("unknown locale")
 		}
 		files = append(files, File{Route: t.Path, Path: pagePath(t.Path), MediaType: "text/html; charset=utf-8", Page: true, Indexable: t.Indexable, SHA256: Digest(nil)})
 		pages[t.Path] = true
@@ -207,19 +282,24 @@ func (p *Publisher) preflight(d descriptor) ([]File, error) {
 	if in.Robots {
 		files = append(files, File{Route: "/robots.txt", Path: "robots.txt", MediaType: "text/plain; charset=utf-8", SHA256: Digest(nil)})
 	}
+	return files, pages, nil
+}
+
+func (p *Publisher) checkRoutes(files []File, in BuildInput) error {
 	for _, f := range files {
 		if !p.allowed(f.Route) {
-			return nil, fmt.Errorf("disallowed path %q", f.Route)
+			return fmt.Errorf("disallowed path %q", f.Route)
 		}
 	}
 	for from, to := range in.Redirects {
 		if !p.allowed(from) || to == "" || p.cfg.ApprovedRedirects[from] != to {
-			return nil, fmt.Errorf("unapproved redirect %q", from)
+			return fmt.Errorf("unapproved redirect %q", from)
 		}
 	}
-	if err := checkNames(files, in.Redirects); err != nil {
-		return nil, err
-	}
+	return checkNames(files, in.Redirects)
+}
+
+func (p *Publisher) checkRetirements(prior Inventory, in BuildInput, pages map[string]bool) error {
 	removed := map[string]bool{}
 	for _, f := range prior.Files {
 		if f.Page && !pages[f.Route] && in.Redirects[f.Route] == "" {
@@ -233,52 +313,12 @@ func (p *Publisher) preflight(d descriptor) ([]File, error) {
 	}
 	for _, r := range in.Retirements {
 		if !removed[r] || !slices.Contains(p.cfg.ApprovedRetirements, r) {
-			return nil, fmt.Errorf("unapproved retirement %q", r)
+			return fmt.Errorf("unapproved retirement %q", r)
 		}
 		delete(removed, r)
 	}
 	if len(removed) != 0 {
-		return nil, errors.New("removed route needs redirect or retirement")
+		return errors.New("removed route needs redirect or retirement")
 	}
-	return ordered(files), nil
-}
-
-func compare(old, next Inventory) Diff {
-	inventory := func(inv Inventory) map[string]string {
-		entries := map[string]string{}
-		for _, f := range inv.Files {
-			b, _ := canonical(f)
-			entries[f.Route] = Digest(b)
-		}
-		for from, to := range inv.Redirects {
-			entries[from] = to
-		}
-		return entries
-	}
-	a, b := inventory(old), inventory(next)
-	var d Diff
-	for r, id := range b {
-		if a[r] == "" {
-			d.Added = append(d.Added, r)
-		} else if a[r] != id {
-			d.Changed = append(d.Changed, r)
-		}
-	}
-	for r := range a {
-		if b[r] == "" {
-			d.Removed = append(d.Removed, r)
-		}
-	}
-	slices.Sort(d.Added)
-	slices.Sort(d.Changed)
-	slices.Sort(d.Removed)
-	return d
-}
-
-func baseURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#%") || (u.Path != "" && (!routeOK(u.Path) || u.Path == "/")) || u.String() != raw {
-		return nil, errors.New("invalid canonical base URL")
-	}
-	return u, nil
+	return nil
 }

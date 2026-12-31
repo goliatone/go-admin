@@ -3,6 +3,7 @@ package site
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,11 @@ import (
 func testConfig(t *testing.T) Config {
 	h := Digest([]byte("test"))
 	return Config{Root: t.TempDir(), Scope: Scope{"example", "live", "https://example.org/help"}, Versions: Versions{h, h, h, h}, Locales: []string{"fr"}, Mode: ExportOnly, FirstPublication: true, Render: func(ctx context.Context, page generator.PlanPage) ([]byte, error) {
-		return []byte(page.View["html"].(string)), nil
+		value, ok := page.View["html"].(string)
+		if !ok {
+			return nil, errors.New("missing html")
+		}
+		return []byte(value), nil
 	}}
 }
 
@@ -66,7 +71,7 @@ func TestPortableInputs(t *testing.T) {
 	}
 	reject := func(raw []byte) {
 		t.Helper()
-		if _, _, _, e := p.stage(ctx, raw); e == nil {
+		if _, _, _, stageErr := p.stage(ctx, raw); stageErr == nil {
 			t.Fatal("invalid archive staged")
 		}
 	}
@@ -126,7 +131,7 @@ func TestInterruptedCommit(t *testing.T) {
 	// commit checks cancellation after syncing the temporary file, before rename.
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
-	if err = p.commit(stopped, state{Version: format, Scope: cfg.Scope}); err != context.Canceled {
+	if err = p.commit(stopped, state{Version: format, Scope: cfg.Scope}); !errors.Is(err, context.Canceled) {
 		t.Fatal("unexpected commit result", err)
 	}
 	q, err := Open(ctx, cfg)
@@ -166,7 +171,7 @@ func TestRetryInitialization(t *testing.T) {
 				}
 				return p.syncLocalPath(name)
 			}
-			if err = p.Initialize(stopped); err != context.Canceled {
+			if err = p.Initialize(stopped); !errors.Is(err, context.Canceled) {
 				t.Fatal("setup not interrupted", err)
 			}
 			_, err = os.Stat(filepath.Join(p.root, stateName))

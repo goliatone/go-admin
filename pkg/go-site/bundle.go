@@ -125,6 +125,10 @@ func encode(d descriptor) ([]byte, error) {
 		return nil, errors.New("invalid or oversized descriptor")
 	}
 	parts["input.json"] = raw
+	return writeZip(parts)
+}
+
+func writeZip(parts map[string][]byte) ([]byte, error) {
 	names := make([]string, 0, len(parts))
 	for name := range parts {
 		names = append(names, name)
@@ -135,7 +139,7 @@ func encode(d descriptor) ([]byte, error) {
 	for _, name := range names {
 		data := parts[name]
 		size := uint64(len(data))
-		h := &zip.FileHeader{Name: name, Method: zip.Store, CRC32: crc32.ChecksumIEEE(data), CompressedSize64: size, UncompressedSize64: size, ReaderVersion: 20, CreatorVersion: 20, ModifiedDate: 33}
+		h := &zip.FileHeader{Name: name, Method: zip.Store, CRC32: crc32.ChecksumIEEE(data), CompressedSize64: size, UncompressedSize64: size, ReaderVersion: 20, CreatorVersion: 20, ModifiedDate: 33} //nolint:staticcheck // CreateRaw writes DOS fields directly. Keep the canonical 1980-01-01 bytes for replay.
 		w, err := zw.CreateRaw(h)
 		if err != nil {
 			return nil, err
@@ -144,7 +148,7 @@ func encode(d descriptor) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if err = zw.Close(); err != nil {
+	if err := zw.Close(); err != nil {
 		return nil, err
 	}
 	if buf.Len() > maxArchive {
@@ -162,28 +166,9 @@ func decode(raw []byte) (descriptor, error) {
 	if err != nil || len(zr.File) > maxEntries+1 {
 		return d, errors.New("invalid input archive")
 	}
-	parts := map[string][]byte{}
-	remaining := int64(maxArchive)
-	for _, f := range zr.File {
-		size := f.UncompressedSize64
-		if size > maxArchive {
-			return d, errors.New("archive member too large")
-		}
-		remaining -= int64(size)
-		id, blob := strings.CutPrefix(f.Name, "blobs/")
-		if f.Name != "input.json" && (!blob || !validID(id)) || parts[f.Name] != nil || !f.Mode().IsRegular() || f.Method != zip.Store || remaining < 0 || f.CompressedSize64 != size || (!blob && size > maxDescriptor) {
-			return d, errors.New("invalid archive member")
-		}
-		r, err := f.Open()
-		if err != nil {
-			return d, err
-		}
-		data, err := io.ReadAll(io.LimitReader(r, int64(size)+1))
-		closeErr := r.Close()
-		if err != nil || closeErr != nil || uint64(len(data)) != size || (blob && Digest(data) != id) {
-			return d, errors.New("invalid archive data")
-		}
-		parts[f.Name] = data
+	parts, err := readParts(zr)
+	if err != nil {
+		return d, err
 	}
 	if json.Unmarshal(parts["input.json"], &d) != nil || d.Version != format {
 		return d, errors.New("unsupported input descriptor")
@@ -198,4 +183,42 @@ func decode(raw []byte) (descriptor, error) {
 		return d, errors.New("noncanonical or incomplete archive")
 	}
 	return d, nil
+}
+
+func readParts(zr *zip.Reader) (map[string][]byte, error) {
+	parts := map[string][]byte{}
+	remaining := int64(maxArchive)
+	for _, f := range zr.File {
+		size := f.UncompressedSize64
+		if size > maxArchive {
+			return nil, errors.New("archive member too large")
+		}
+		remaining -= int64(size)
+		id, blob := strings.CutPrefix(f.Name, "blobs/")
+
+		if parts[f.Name] != nil || remaining < 0 || !validMember(f, id, blob) {
+			return nil, errors.New("invalid archive member")
+		}
+		r, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(r, int64(size)+1))
+		closeErr := r.Close()
+		if err != nil || closeErr != nil || uint64(len(data)) != size || (blob && Digest(data) != id) {
+			return nil, errors.New("invalid archive data")
+		}
+		parts[f.Name] = data
+	}
+	return parts, nil
+}
+
+func validMember(f *zip.File, id string, blob bool) bool {
+	if !f.Mode().IsRegular() || f.Method != zip.Store || f.CompressedSize64 != f.UncompressedSize64 {
+		return false
+	}
+	if blob {
+		return validID(id)
+	}
+	return f.Name == "input.json" && f.UncompressedSize64 <= maxDescriptor
 }

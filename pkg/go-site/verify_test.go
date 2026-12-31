@@ -46,18 +46,18 @@ func TestVerifyAndReplay(t *testing.T) {
 	for range 2 {
 		restart := cfg
 		restart.Root = t.TempDir()
-		q, err := Open(ctx, restart)
-		must(t, err)
-		if _, err = q.Rebuild(ctx, alt, c.ID); err == nil {
+		q, replayErr := Open(ctx, restart)
+		must(t, replayErr)
+		if _, replayErr = q.Rebuild(ctx, alt, c.ID); replayErr == nil {
 			t.Fatal("accepted substituted archive")
 		}
-		if _, err = os.Stat(q.directory(other.ID)); !os.IsNotExist(err) {
+		if _, replayErr = os.Stat(q.directory(other.ID)); !os.IsNotExist(replayErr) {
 			t.Fatal("sealed before ID comparison")
 		}
-		rebuilt, err := q.Rebuild(ctx, archive, c.ID)
-		must(t, err)
-		copy, err := q.Archive(ctx, c.ID)
-		must(t, err)
+		rebuilt, replayErr := q.Rebuild(ctx, archive, c.ID)
+		must(t, replayErr)
+		copy, replayErr := q.Archive(ctx, c.ID)
+		must(t, replayErr)
 		if rebuilt.ID != c.ID || !bytes.Equal(archive, copy) || !slices.Equal(c.Manifest.Files, rebuilt.Manifest.Files) {
 			t.Fatal("replay mismatch")
 		}
@@ -97,7 +97,7 @@ func TestRejectBrokenSite(t *testing.T) {
 	must(t, err)
 	reject := func(in BuildInput) {
 		t.Helper()
-		if _, err := p.Build(ctx, in); err == nil {
+		if _, buildErr := p.Build(ctx, in); buildErr == nil {
 			t.Fatal("invalid candidate built")
 		}
 	}
@@ -219,9 +219,9 @@ func TestSealDurability(t *testing.T) {
 	}
 	reject := func() {
 		t.Helper()
-		c, err := p.Build(ctx, in)
-		if !errors.Is(err, fail) || c.ID != "" {
-			t.Fatal("seal acknowledged despite failed sync", err)
+		c, buildErr := p.Build(ctx, in)
+		if !errors.Is(buildErr, fail) || c.ID != "" {
+			t.Fatal("seal acknowledged despite failed sync", buildErr)
 		}
 	}
 	reject()

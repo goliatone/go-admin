@@ -43,28 +43,40 @@ func (p *Publisher) Read(ctx context.Context, requestPath string) (Resource, err
 		if err != nil {
 			return miss, err
 		}
-		if i == active {
-			if target := m.Redirects[route]; target != "" {
-				if !p.allowed(target) || p.cfg.ApprovedRedirects[route] != target {
-					return miss, fs.ErrNotExist
-				}
-				return Resource{Location: (&url.URL{Path: p.mount + target}).EscapedPath(), CacheControl: "no-store"}, nil
-			}
+		res, found, readErr := p.readRoute(dir, m, route, i == active)
+		if readErr != nil {
+			return miss, readErr
 		}
-		for _, f := range m.Files {
-			if f.Route != route || i != active && !f.Immutable {
-				continue
-			}
-			data, err := checked(dir, f)
-			if err != nil {
-				return miss, err
-			}
-			policy := "public, max-age=0, must-revalidate"
-			if f.Immutable {
-				policy = "public, max-age=31536000, immutable"
-			}
-			return Resource{Data: data, MediaType: f.MediaType, ETag: "W/\"" + f.SHA256 + "\"", CacheControl: policy}, ctx.Err()
+		if found {
+			return res, ctx.Err()
 		}
 	}
 	return miss, fs.ErrNotExist
+}
+
+func (p *Publisher) readRoute(dir string, m Manifest, route string, active bool) (Resource, bool, error) {
+	var miss Resource
+	if active {
+		if target := m.Redirects[route]; target != "" {
+			if !p.allowed(target) || p.cfg.ApprovedRedirects[route] != target {
+				return miss, false, fs.ErrNotExist
+			}
+			return Resource{Location: (&url.URL{Path: p.mount + target}).EscapedPath(), CacheControl: "no-store"}, true, nil
+		}
+	}
+	for _, f := range m.Files {
+		if f.Route != route || !active && !f.Immutable {
+			continue
+		}
+		data, err := checked(dir, f)
+		if err != nil {
+			return miss, false, err
+		}
+		policy := "public, max-age=0, must-revalidate"
+		if f.Immutable {
+			policy = "public, max-age=31536000, immutable"
+		}
+		return Resource{Data: data, MediaType: f.MediaType, ETag: "W/\"" + f.SHA256 + "\"", CacheControl: policy}, true, nil
+	}
+	return miss, false, nil
 }

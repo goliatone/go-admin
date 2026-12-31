@@ -23,22 +23,22 @@ import (
 func public(p *site.Publisher) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != "GET" && r.Method != "HEAD" {
-			w.WriteHeader(405)
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		resource, err := p.Read(r.Context(), r.URL.EscapedPath())
-		if err == fs.ErrNotExist {
-			w.WriteHeader(404)
+		if errors.Is(err, fs.ErrNotExist) {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		if err != nil {
-			w.WriteHeader(500)
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		if resource.Location != "" {
 			w.Header().Set("Location", resource.Location)
-			w.WriteHeader(302)
+			w.WriteHeader(http.StatusFound)
 			return
 		}
 		w.Header().Set("ETag", resource.ETag)
@@ -49,7 +49,7 @@ func public(p *site.Publisher) http.Handler {
 }
 
 func get(p *site.Publisher, method, path, etag string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, nil)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
@@ -95,7 +95,7 @@ func Example() {
 	ctx := context.Background()
 	root, err := os.MkdirTemp("", "publisher-")
 	check(err)
-	defer os.RemoveAll(root)
+	defer func() { check(os.RemoveAll(root)) }()
 	cfg := settings(root, "books", "https://example.org/help", sheet+`<h1>{{.View.title}}</h1>`)
 	p, err := site.Open(ctx, cfg)
 	check(err)

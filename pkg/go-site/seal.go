@@ -33,7 +33,7 @@ func (p *Publisher) Rebuild(ctx context.Context, archive []byte, expected string
 	return p.buildArchive(ctx, archive, expected)
 }
 
-func (p *Publisher) buildArchive(ctx context.Context, raw []byte, expected string) (Candidate, error) {
+func (p *Publisher) buildArchive(ctx context.Context, raw []byte, expected string) (candidate Candidate, result error) {
 	var empty Candidate
 	if err := ctx.Err(); err != nil {
 		return empty, err
@@ -42,7 +42,11 @@ func (p *Publisher) buildArchive(ctx context.Context, raw []byte, expected strin
 	if err != nil {
 		return empty, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			result = errors.Join(result, removeErr)
+		}
+	}()
 	b, err := canonical(m)
 	if err != nil {
 		return empty, err
@@ -61,29 +65,37 @@ func (p *Publisher) buildArchive(ctx context.Context, raw []byte, expected strin
 	if err != nil {
 		return empty, err
 	}
+	return p.seal(ctx, dir, id, c)
+}
+
+func (p *Publisher) seal(ctx context.Context, dir, id string, c Candidate) (Candidate, error) {
+	var empty Candidate
 	target := p.directory(id)
-	if err = ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	if _, err = os.Lstat(target); os.IsNotExist(err) {
-		if err = p.syncTree(ctx, dir); err != nil {
-			return empty, err
-		}
-		if err = os.Rename(dir, target); err == nil {
-			if err = p.syncParents(ctx, target); err != nil {
-				return empty, err
-			}
-			c.Directory = filepath.Join(target, "public")
-			return c, nil
-		}
+	_, err := os.Lstat(target)
+	if err == nil {
+		return p.verifiedSeal(ctx, id)
+	}
+	if !os.IsNotExist(err) {
+		return empty, err
+	}
+	if err = p.syncTree(ctx, dir); err != nil {
+		return empty, err
+	}
+	if err = os.Rename(dir, target); err != nil {
 		// A concurrent builder may already have sealed these bytes.
 		if _, statErr := os.Lstat(target); statErr != nil {
 			return empty, err
 		}
-	} else if err != nil {
+		return p.verifiedSeal(ctx, id)
+	}
+	if err = p.syncParents(ctx, target); err != nil {
 		return empty, err
 	}
-	return p.verifiedSeal(ctx, id)
+	c.Directory = filepath.Join(target, "public")
+	return c, nil
 }
 
 func (p *Publisher) syncLocalPath(name string) error {
@@ -287,20 +299,8 @@ func (p *Publisher) verify(ctx context.Context, dir, id string) (Candidate, []by
 	if err != nil {
 		return empty, nil, err
 	}
-	if m.ThemeDigest != d.Versions.Theme || m.BaselineDigest != d.BaselineDigest || !m.ExpiresAt.Equal(d.Input.ExpiresAt) || !maps.Equal(m.Redirects, d.Input.Redirects) || len(expected) != len(m.Files) {
-		return empty, nil, errors.New("manifest disagrees with inputs")
-	}
-	if err = checkNames(m.Files, m.Redirects); err != nil {
+	if err = verifyOutputs(d, m, expected); err != nil {
 		return empty, nil, err
-	}
-	for i, f := range expected {
-		if f.Page || f.Path == "sitemap.xml" && d.Input.Sitemap || f.Path == "robots.txt" && d.Input.Robots {
-			f.Size = m.Files[i].Size
-			f.SHA256 = m.Files[i].SHA256
-		}
-		if f != m.Files[i] {
-			return empty, nil, fmt.Errorf("unexpected output %q", f.Path)
-		}
 	}
 	if err = immutableURLs(d.Baseline.Files, d.Baseline.Redirects, m); err != nil {
 		return empty, nil, err
@@ -357,6 +357,25 @@ func verifyTree(ctx context.Context, dir string, m Manifest) error {
 	}
 	if len(want) != 0 {
 		return errors.New("incomplete candidate")
+	}
+	return nil
+}
+
+func verifyOutputs(d descriptor, m Manifest, expected []File) error {
+	if m.ThemeDigest != d.Versions.Theme || m.BaselineDigest != d.BaselineDigest || !m.ExpiresAt.Equal(d.Input.ExpiresAt) || !maps.Equal(m.Redirects, d.Input.Redirects) || len(expected) != len(m.Files) {
+		return errors.New("manifest disagrees with inputs")
+	}
+	if err := checkNames(m.Files, m.Redirects); err != nil {
+		return err
+	}
+	for i, f := range expected {
+		if f.Page || f.Path == "sitemap.xml" && d.Input.Sitemap || f.Path == "robots.txt" && d.Input.Robots {
+			f.Size = m.Files[i].Size
+			f.SHA256 = m.Files[i].SHA256
+		}
+		if f != m.Files[i] {
+			return fmt.Errorf("unexpected output %q", f.Path)
+		}
 	}
 	return nil
 }

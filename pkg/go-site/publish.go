@@ -45,7 +45,7 @@ const activationLock = "activation.lock"
 
 // Initialize explicitly creates the empty state. The lock file also records
 // initialization so losing the state cannot silently authorize a fresh site.
-func (p *Publisher) Initialize(ctx context.Context) error {
+func (p *Publisher) Initialize(ctx context.Context) (result error) {
 	if p.cfg.Mode != Local {
 		return ErrExternal
 	}
@@ -56,27 +56,31 @@ func (p *Publisher) Initialize(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() {
+		if closeErr := lock.Close(); closeErr != nil {
+			result = errors.Join(result, closeErr)
+		}
+	}()
 	// Serialize first setup independently. Only publish the permanent lock
 	// once empty state is durable. An existing lock also protects legacy sites.
 	marker := filepath.Join(p.root, activationLock)
-	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+	if _, err = os.Lstat(marker); !os.IsNotExist(err) {
 		return errors.New("site already initialized or lock inaccessible")
 	}
-	if _, err := os.Lstat(filepath.Join(p.root, stateName)); !os.IsNotExist(err) {
+	if _, err = os.Lstat(filepath.Join(p.root, stateName)); !os.IsNotExist(err) {
 		// A previous setup may have stopped between commit and marker creation.
-		s, err := p.loadState()
-		if err != nil {
-			return err
+		s, loadErr := p.loadState()
+		if loadErr != nil {
+			return loadErr
 		}
 		if len(s.History) != 0 {
 			return errors.New("activation lock missing from existing site")
 		}
 	}
-	if err := p.syncPath(filepath.Dir(p.root)); err != nil {
+	if err = p.syncPath(filepath.Dir(p.root)); err != nil {
 		return err
 	}
-	if err := p.commit(ctx, state{Version: format, Scope: p.cfg.Scope}); err != nil {
+	if err = p.commit(ctx, state{Version: format, Scope: p.cfg.Scope}); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(p.root)
@@ -87,7 +91,7 @@ func (p *Publisher) Initialize(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, root.Close())
 	}
-	if err := errors.Join(f.Sync(), f.Close(), root.Close()); err != nil {
+	if err = errors.Join(f.Sync(), f.Close(), root.Close()); err != nil {
 		return err
 	}
 	return p.syncPath(p.root)
@@ -149,18 +153,20 @@ func (p *Publisher) commit(ctx context.Context, s state) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
 	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = ctx.Err()
 	}
-	if err = ctx.Err(); err != nil {
-		return err
+	if err == nil {
+		err = os.Rename(f.Name(), filepath.Join(p.root, stateName))
 	}
-	if err = os.Rename(f.Name(), filepath.Join(p.root, stateName)); err != nil {
+	if err != nil {
+		if removeErr := os.Remove(f.Name()); removeErr != nil {
+			return errors.Join(err, removeErr)
+		}
 		return err
 	}
 	return p.syncPath(p.root)
@@ -239,7 +245,7 @@ func (p *Publisher) Rollback(ctx context.Context, id, expected string) (Activati
 	return p.transition(ctx, "rollback", id, expected)
 }
 
-func (p *Publisher) transition(ctx context.Context, op, id, expected string) (Activation, error) {
+func (p *Publisher) transition(ctx context.Context, op, id, expected string) (activation Activation, result error) {
 	var empty Activation
 	if p.cfg.Mode != Local {
 		return empty, ErrExternal
@@ -248,7 +254,11 @@ func (p *Publisher) transition(ctx context.Context, op, id, expected string) (Ac
 	if err != nil {
 		return empty, err
 	}
-	defer lock.Close()
+	defer func() {
+		if closeErr := lock.Close(); closeErr != nil {
+			result = errors.Join(result, closeErr)
+		}
+	}()
 	s, err := p.readState(ctx)
 	if err != nil {
 		return empty, err
@@ -268,20 +278,27 @@ func (p *Publisher) transition(ctx context.Context, op, id, expected string) (Ac
 	if last.ID != expected {
 		return empty, ErrConflict
 	}
+	if err = p.checkTransition(ctx, s, c, op); err != nil {
+		return empty, err
+	}
+	return p.activate(ctx, s, c, op, expected)
+}
+
+func (p *Publisher) checkTransition(ctx context.Context, s state, c Candidate, op string) error {
 	if op == "promote" {
-		prior, err := p.activeBaseline(ctx, last.CandidateID)
+		prior, err := p.activeBaseline(ctx, s.last().CandidateID)
 		if err != nil {
-			return empty, err
+			return err
 		}
 		sum, err := InventoryDigest(prior)
 		if err != nil || sum != c.Manifest.BaselineDigest {
-			return empty, ErrConflict
+			return ErrConflict
 		}
 	}
 	seen := map[string]bool{}
 	for _, tr := range s.History {
-		if err = ctx.Err(); err != nil {
-			return empty, err
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if seen[tr.CandidateID] {
 			continue
@@ -289,17 +306,23 @@ func (p *Publisher) transition(ctx context.Context, op, id, expected string) (Ac
 		seen[tr.CandidateID] = true
 		old, err := p.manifest(p.directory(tr.CandidateID), tr.CandidateID)
 		if err != nil {
-			return empty, err
+			return err
 		}
 		if err = immutableURLs(old.Files, old.Redirects, c.Manifest); err != nil {
-			return empty, err
+			return err
 		}
 	}
-	if op == "rollback" && !seen[id] {
-		return empty, errors.New("candidate was never active")
+	if op == "rollback" && !seen[c.ID] {
+		return errors.New("candidate was never active")
 	}
+	return nil
+}
+
+func (p *Publisher) activate(ctx context.Context, s state, c Candidate, op, expected string) (Activation, error) {
+	var empty Activation
+	id, expiry := c.ID, c.Manifest.ExpiresAt
 	var token [32]byte
-	if _, err = rand.Read(token[:]); err != nil {
+	if _, err := rand.Read(token[:]); err != nil {
 		return empty, err
 	}
 	a := Activation{hex.EncodeToString(token[:]), id}
@@ -307,7 +330,7 @@ func (p *Publisher) transition(ctx context.Context, op, id, expected string) (Ac
 	if !expiry.IsZero() && !time.Now().Before(expiry) {
 		return empty, errExpiredCandidate
 	}
-	if err = p.commit(ctx, s); err != nil {
+	if err := p.commit(ctx, s); err != nil {
 		return empty, err
 	}
 	return a, nil
