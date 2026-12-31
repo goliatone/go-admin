@@ -1,6 +1,27 @@
 # Changelog
 
+# [0.149.3](https://github.com/goliatone/go-admin/compare/v0.149.2...v0.149.3) - (2026-12-31)
+
+## <!-- 29 -->👷 CI/CD
+
+- Isolate dynamic panel schema fields before merging request metadata
+
+Deep-copy nested properties before merging fields so concurrent calls to Panel.Schema cannot update the stored content type. Exercise parallel schema creation and decoration. ([e01a53f](https://github.com/goliatone/go-admin/commit/e01a53f4dd41251cb38e79926a6110091ce02f5e))  - (goliatone)
+
+## <!-- 30 -->📝 Other
+
+- Prevent concurrent writes when Quickstart normalizes content entry forms
+
+Copy nested maps and arrays before stripping read-only keywords from content type and panel schemas. Verify that parallel requests preserve both sources and return normalized forms. ([5633752](https://github.com/goliatone/go-admin/commit/563375219ea4aea6b7799ab7059a037cd8b5e60d))  - (goliatone)
+
 # [0.149.2](https://github.com/goliatone/go-admin/compare/v0.149.1...v0.149.2) - (2026-12-31)
+
+
+New patch release: v0.149.2
+
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.149.2 ([a57096a](https://github.com/goliatone/go-admin/commit/a57096a79b6ebb6ca1b62de07650d38516e49778))  - (goliatone)
 
 ## <!-- 26 -->🔄 Update
 
