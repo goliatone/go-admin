@@ -4,6 +4,7 @@ package rpccontract
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -26,11 +27,11 @@ const QueryMethod = "resources.get"
 
 type Count int64
 type Resource struct {
-	DisplayName string `json:"displayName"`
+	DisplayName string `json:"displayName"` //nolint:tagliatelle // Preserve the exported camelCase RPC contract.
 }
 type Input struct {
-	ResourceID string   `json:"resourceId"`
-	DryRun     bool     `json:"dryRun"`
+	ResourceID string   `json:"resourceId"` //nolint:tagliatelle // Preserve the exported camelCase RPC contract.
+	DryRun     bool     `json:"dryRun"`     //nolint:tagliatelle // Preserve the exported camelCase RPC contract.
 	Resource   Resource `json:"resource"`
 	Count      Count    `json:"count"`
 	Revision   uint64   `json:"revision,string"`
@@ -44,14 +45,14 @@ type Result struct {
 	Input   Input  `json:"input"`
 }
 type Query struct {
-	ResourceID string `json:"resourceId"`
+	ResourceID string `json:"resourceId"` //nolint:tagliatelle // Preserve the exported camelCase RPC contract.
 }
 
 func (Query) Type() string { return QueryMethod }
 
 type QueryResult struct {
 	Writes     int32  `json:"writes"`
-	ResourceID string `json:"resourceId"`
+	ResourceID string `json:"resourceId"` //nolint:tagliatelle // Preserve the exported camelCase RPC contract.
 }
 type Message struct {
 	Input   Input
@@ -195,13 +196,17 @@ func New(signingKey string) (host *Host, err error) {
 		return nil, err
 	}
 	host = &Host{Service: &Service{}, binding: binding, queries: dispatcher.NewRuntime()}
-	defer func() {
+	defer func(created *Host) {
 		if err != nil {
-			host.Close()
+			err = errors.Join(err, created.Close())
 		}
-	}()
+	}(host)
 	adapter := router.NewFiberAdapter()
-	host.prepare = adapter.(router.StartupInitializer).Initialize
+	initializer, ok := adapter.(router.StartupInitializer)
+	if !ok {
+		return nil, fmt.Errorf("router does not support startup validation")
+	}
+	host.prepare = initializer.Initialize
 	host.serve = func(l net.Listener) error { return adapter.WrappedRouter().Listener(l) }
 	host.stop = func(ctx context.Context) error { return adapter.WrappedRouter().ShutdownWithContext(ctx) }
 	cfg := authConfig{key: signingKey}
@@ -253,22 +258,22 @@ func (h *Host) Register() error {
 		return err
 	}
 	if err = admin.RegisterSetTypedRPCCommand(set, h.binding, func(ctx context.Context, in Input, ids []string) (Message, error) {
-		if err := h.Service.Authorize(ctx, in.ResourceID); err != nil {
-			return Message{}, err
+		if authErr := h.Service.Authorize(ctx, in.ResourceID); authErr != nil {
+			return Message{}, authErr
 		}
 		actor, _ := auth.ActorFromContext(ctx)
 		return Message{in, actor.ActorID, ids}, nil
 	}); err != nil {
 		return err
 	}
-	if err := registerLegacy(set, h); err != nil {
+	if err = registerLegacy(set, h); err != nil {
 		return err
 	}
-	if err := registerReceipt(set, h); err != nil {
+	if err = registerReceipt(set, h); err != nil {
 		return err
 	}
 	if h.registration != nil {
-		if err := h.registration.Close(); err != nil {
+		if err = h.registration.Close(); err != nil {
 			return err
 		}
 	}
@@ -279,12 +284,12 @@ func (h *Host) Register() error {
 	h.registration = next
 	return nil
 }
-func (h *Host) Close() {
+func (h *Host) Close() (err error) {
 	if h == nil {
 		return
 	}
 	if h.registration != nil {
-		_ = h.registration.Close()
+		err = h.registration.Close()
 	}
 	if h.querySubscription != nil {
 		h.querySubscription.Unsubscribe()
@@ -292,6 +297,7 @@ func (h *Host) Close() {
 	if h.queries != nil {
 		h.queries.Reset()
 	}
+	return err
 }
 func (h *Host) Token(actor string) (string, error) {
 	return h.auther.TokenService().Generate(identity(actor), nil)
@@ -347,7 +353,10 @@ func invokeUpdate(h *Host, ctx context.Context, req cmdrpc.RequestEnvelope[Input
 	if err != nil {
 		return cmdrpc.ResponseEnvelope[Result]{}, err
 	}
-	dispatch := out.(cmdrpc.ResponseEnvelope[admin.RPCCommandDispatchResponse])
+	dispatch, valid := out.(cmdrpc.ResponseEnvelope[admin.RPCCommandDispatchResponse])
+	if !valid {
+		return cmdrpc.ResponseEnvelope[Result]{}, fmt.Errorf("unexpected dispatch envelope %T", out)
+	}
 	result, ok := dispatch.Data.Result.(Result)
 	if !ok {
 		return cmdrpc.ResponseEnvelope[Result]{}, fmt.Errorf("inline command did not return its result")

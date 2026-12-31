@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -27,7 +28,7 @@ func live(t *testing.T) *liveFixture {
 	t.Helper()
 	h, err := New("test-ephemeral-signing-key-at-least-32-bytes")
 	require.NoError(t, err)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
 	stop, done, err := h.Serve(listener)
 	require.NoError(t, err)
@@ -40,7 +41,7 @@ func live(t *testing.T) *liveFixture {
 		defer cancel()
 		require.NoError(t, stop(ctx))
 		require.NoError(t, <-done)
-		h.Close()
+		require.NoError(t, h.Close())
 	})
 	return f
 }
@@ -53,7 +54,7 @@ func (f *liveFixture) call(t *testing.T, method string, data any, token string) 
 
 func (f *liveFixture) callRaw(t *testing.T, body []byte, token string) (int, map[string]any) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), "POST", f.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.url, bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
@@ -63,7 +64,7 @@ func (f *liveFixture) callRaw(t *testing.T, body []byte, token string) (int, map
 	req.Header.Set("X-Request-ID", "transport-request")
 	response, err := f.client.Do(req)
 	require.NoError(t, err)
-	defer response.Body.Close()
+	defer func() { require.NoError(t, response.Body.Close()) }()
 	raw, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 	var out map[string]any
@@ -89,10 +90,12 @@ func TestProtectedTypedFixture(t *testing.T) {
 		require.NotContains(t, out, "error")
 		result := out["data"]
 		if method == admin.RPCMethodCommandDispatch {
-			result = out["data"].(map[string]any)["result"]
+			result = rpcObject(t, out["data"])["result"]
 		}
-		expected, _ := json.Marshal(direct.Result)
-		actual, _ := json.Marshal(result)
+		expected, marshalErr := json.Marshal(direct.Result)
+		require.NoError(t, marshalErr)
+		actual, marshalErr := json.Marshal(result)
+		require.NoError(t, marshalErr)
 		require.JSONEq(t, string(expected), string(actual))
 	}
 	writes, observations := f.host.Service.Snapshot()
@@ -112,7 +115,7 @@ func TestProtectedTypedFixture(t *testing.T) {
 	require.NoError(t, err)
 	_, out := f.call(t, QueryMethod, q, f.token)
 	require.NotContains(t, out, "error")
-	require.Equal(t, float64(directQuery.Writes), out["data"].(map[string]any)["writes"])
+	require.InDelta(t, float64(directQuery.Writes), rpcObject(t, out["data"])["writes"], 0)
 	denied, err := f.host.Token("denied")
 	require.NoError(t, err)
 	for _, method := range []string{admin.RPCMethodCommandDispatch, UpdateMethod, QueryMethod} {
@@ -127,7 +130,7 @@ func TestProtectedTypedFixture(t *testing.T) {
 			status, out := f.call(t, method, data, token)
 			if token == denied {
 				require.Equal(t, 200, status)
-				require.Equal(t, cmdrpc.CodeForbidden, out["error"].(map[string]any)["code"])
+				require.Equal(t, cmdrpc.CodeForbidden, rpcObject(t, out["error"])["code"])
 			} else {
 				require.Equal(t, 401, status)
 			}
@@ -154,7 +157,7 @@ func TestProtectedTypedMalformedInput(t *testing.T) {
 					data = map[string]any{"command_id": CommandID, "payload": data}
 				}
 				_, out := f.call(t, method, data, f.token)
-				require.Equal(t, cmdrpc.CodeInvalidArgument, out["error"].(map[string]any)["code"])
+				require.Equal(t, cmdrpc.CodeInvalidArgument, rpcObject(t, out["error"])["code"])
 			})
 		}
 	}
@@ -182,14 +185,14 @@ func TestProtectedTypedOutcomesAndLifetime(t *testing.T) {
 	}
 	_, queued := f.call(t, admin.RPCMethodCommandDispatch, request(CommandID, "queued", input), f.token)
 	require.NotContains(t, queued, "error")
-	data := queued["data"].(map[string]any)
+	data := rpcObject(t, queued["data"])
 	require.NotContains(t, data, "result")
 	require.NotContains(t, data, "status_reference")
 	require.NotContains(t, data, "validation_errors")
 	_, touchQueue := f.call(t, admin.RPCMethodCommandDispatch, request(ReceiptCommandID, "queued", input), f.token)
 	require.NotContains(t, touchQueue, "error")
 	require.NotContains(t, touchQueue["data"], "result")
-	receipt := data["receipt"].(map[string]any)
+	receipt := rpcObject(t, data["receipt"])
 	require.Equal(t, "queued", receipt["Mode"])
 	require.Equal(t, true, receipt["Accepted"])
 	require.Equal(t, CommandID, receipt["CommandID"])
@@ -207,7 +210,7 @@ func TestProtectedTypedOutcomesAndLifetime(t *testing.T) {
 	input.Scenario = "failure"
 	_, failure := f.call(t, admin.RPCMethodCommandDispatch, request(CommandID, "inline", input), f.token)
 	require.NotContains(t, failure, "error")
-	require.Equal(t, true, failure["data"].(map[string]any)["result"].(map[string]any)["failed"])
+	require.Equal(t, true, rpcObject(t, rpcObject(t, failure["data"])["result"])["failed"])
 	for scenario, code := range map[string]string{"cancel": cmdrpc.CodeCanceled, "conflict": cmdrpc.CodeConflict} {
 		input.Scenario = scenario
 		_, directErr := f.host.Direct(TrustedContext(t.Context()), input, nil, command.DispatchOptions{})
@@ -219,7 +222,7 @@ func TestProtectedTypedOutcomesAndLifetime(t *testing.T) {
 				payload = request(CommandID, "inline", input)
 			}
 			_, out := f.call(t, method, payload, f.token)
-			require.Equal(t, code, out["error"].(map[string]any)["code"])
+			require.Equal(t, code, rpcObject(t, out["error"])["code"])
 		}
 	}
 	canceled, cancel := context.WithCancel(TrustedContext(t.Context()))
@@ -234,9 +237,9 @@ func TestProtectedTypedOutcomesAndLifetime(t *testing.T) {
 	require.Equal(t, int32(2), writes)
 	otherWrites, _ := other.host.Service.Snapshot()
 	require.Zero(t, otherWrites)
-	f.host.Close()
+	require.NoError(t, f.host.Close())
 	_, out := f.call(t, admin.RPCMethodCommandDispatch, request(CommandID, "inline", input), f.token)
-	require.Equal(t, cmdrpc.CodeNotFound, out["error"].(map[string]any)["code"])
+	require.Equal(t, cmdrpc.CodeNotFound, rpcObject(t, out["error"])["code"])
 	_, err = other.host.Direct(TrustedContext(t.Context()), input, nil, command.DispatchOptions{})
 	require.NoError(t, err)
 }
@@ -252,10 +255,13 @@ func TestProtectedTypedWireAndLostResponse(t *testing.T) {
 	_, absent := f.call(t, WireMethod, WireRequest{"absent"}, f.token)
 	require.NotContains(t, absent, "data")
 	_, status := f.call(t, WireMethod, WireRequest{"status"}, f.token)
-	data := status["data"].(map[string]any)
+	data := rpcObject(t, status["data"])
 	require.Equal(t, "jobs/status-example", data["status_reference"])
 	require.NotContains(t, data, "result")
-	require.Equal(t, "resource.displayName", data["validation_errors"].([]any)[0].(map[string]any)["path"])
+	validation, ok := data["validation_errors"].([]any)
+	require.True(t, ok)
+	require.NotEmpty(t, validation)
+	require.Equal(t, "resource.displayName", rpcObject(t, validation[0])["path"])
 	// Simulate a response lost only after the actual server has committed. No
 	// retry/replay is attempted: the caller can classify only an unknown outcome.
 	input := validInput()
@@ -265,11 +271,14 @@ func TestProtectedTypedWireAndLostResponse(t *testing.T) {
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	body, err := json.Marshal(map[string]any{"method": admin.RPCMethodCommandDispatch, "params": map[string]any{"data": map[string]any{"command_id": CommandID, "payload": input}}})
 	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(t.Context(), "POST", f.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.url, bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	_, err = client.Do(req)
+	response, err := client.Do(req)
+	if response != nil {
+		require.NoError(t, response.Body.Close())
+	}
 	require.Error(t, err)
 	require.Equal(t, 1, transport.calls)
 	after, _ := f.host.Service.Snapshot()
@@ -287,8 +296,10 @@ func (d *dropResponseTransport) RoundTrip(req *http.Request) (*http.Response, er
 	if err != nil {
 		return nil, err
 	}
-	_, _ = io.Copy(io.Discard, response.Body)
-	_ = response.Body.Close()
+	_, err = io.Copy(io.Discard, response.Body)
+	if err = errors.Join(err, response.Body.Close()); err != nil {
+		return nil, err
+	}
 	return nil, io.ErrUnexpectedEOF
 }
 
@@ -297,7 +308,7 @@ func TestProtectedTypedHostLegacyFactory(t *testing.T) {
 	in := validInput()
 	_, out := f.call(t, admin.RPCMethodCommandDispatch, map[string]any{"name": LegacyCommandID, "payload": in}, f.token)
 	require.NotContains(t, out, "error")
-	require.Equal(t, true, out["data"].(map[string]any)["result"].(map[string]any)["input"].(map[string]any)["dryRun"])
+	require.Equal(t, true, rpcObject(t, rpcObject(t, rpcObject(t, out["data"])["result"])["input"])["dryRun"])
 	writes, _ := f.host.Service.Snapshot()
 	require.Zero(t, writes)
 }
@@ -312,7 +323,7 @@ func TestProtectedTypedRejectsUnsafeEgress(t *testing.T) {
 			payload = map[string]any{"command_id": CommandID, "payload": in}
 		}
 		_, out := f.call(t, method, payload, f.token)
-		require.Equal(t, cmdrpc.CodeUnavailable, out["error"].(map[string]any)["code"])
+		require.Equal(t, cmdrpc.CodeUnavailable, rpcObject(t, out["error"])["code"])
 		require.NotContains(t, out, "data")
 	}
 	writes, _ := f.host.Service.Snapshot()
@@ -332,7 +343,7 @@ func TestProtectedTypedRepeatedWrappersDoNotMutate(t *testing.T) {
 			body := []byte(`{"method":"admin.commands.dispatch","params":` + params + `}`)
 			status, out := f.callRaw(t, body, f.token)
 			require.Equal(t, http.StatusBadRequest, status)
-			require.Equal(t, "RPC_INVALID_PARAMS", out["error"].(map[string]any)["code"])
+			require.Equal(t, "RPC_INVALID_PARAMS", rpcObject(t, out["error"])["code"])
 			writes, seen := f.host.Service.Snapshot()
 			require.Zero(t, writes)
 			require.Empty(t, seen)
@@ -350,14 +361,18 @@ func TestProtectedTypedRepeatedWrappersDoNotMutate(t *testing.T) {
 func TestStrictReadinessLifecycle(t *testing.T) {
 	h, err := New("test-ephemeral-signing-key-at-least-32-bytes")
 	require.NoError(t, err)
-	defer h.Close()
+	defer func() { require.NoError(t, h.Close()) }()
 	require.Equal(t, admin.RPCReadinessPending, h.Admin.RPCExposureReadiness().State)
 	writes, observations := h.Service.Snapshot()
 	require.Zero(t, writes)
 	require.Empty(t, observations)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer listener.Close()
+	defer func() {
+		if closeErr := listener.Close(); !errors.Is(closeErr, net.ErrClosed) {
+			require.NoError(t, closeErr)
+		}
+	}()
 	stop, done, err := h.Serve(listener)
 	require.NoError(t, err)
 	require.True(t, h.Admin.RPCExposureReadiness().Ready)
@@ -366,9 +381,11 @@ func TestStrictReadinessLifecycle(t *testing.T) {
 	require.Empty(t, observations)
 	// Give the server one real request before shutdown so listener startup cannot
 	// race the native server's shutdown initialization.
-	response, err := http.Get("http://" + listener.Addr().String() + h.Admin.AdminAPIBasePath() + "/rpc/endpoints")
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+listener.Addr().String()+h.Admin.AdminAPIBasePath()+"/rpc/endpoints", nil)
 	require.NoError(t, err)
-	response.Body.Close()
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusNotFound, response.StatusCode)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -379,11 +396,15 @@ func TestStrictReadinessLifecycle(t *testing.T) {
 func TestStrictReadinessRejectsClosedRegistrationBeforeServing(t *testing.T) {
 	h, err := New("test-ephemeral-signing-key-at-least-32-bytes")
 	require.NoError(t, err)
-	defer h.Close()
+	defer func() { require.NoError(t, h.Close()) }()
 	require.NoError(t, h.registration.Close())
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer listener.Close()
+	defer func() {
+		if closeErr := listener.Close(); !errors.Is(closeErr, net.ErrClosed) {
+			require.NoError(t, closeErr)
+		}
+	}()
 	stop, done, err := h.Serve(listener)
 	require.Error(t, err)
 	require.Nil(t, stop)
@@ -397,4 +418,11 @@ func TestStrictReadinessRejectsClosedRegistrationBeforeServing(t *testing.T) {
 	require.False(t, h.Admin.RPCExposureReadiness().Ready)
 	_, _, again := h.Serve(listener)
 	require.Same(t, err, again)
+}
+
+func rpcObject(t *testing.T, value any) map[string]any {
+	t.Helper()
+	object, ok := value.(map[string]any)
+	require.True(t, ok, "expected RPC object, got %T", value)
+	return object
 }

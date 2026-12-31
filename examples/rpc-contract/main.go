@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -43,7 +44,12 @@ func run() error {
 		out.SetIndent("", "  ")
 		return out.Encode(manifest)
 	}
-	address, err := net.ResolveTCPAddr("tcp", *listen)
+	return serve(*listen, *ready)
+}
+func serve(listen, ready string) (result error) {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	address, err := net.ResolveTCPAddr("tcp", listen)
 	if err != nil {
 		return err
 	}
@@ -58,21 +64,37 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer host.Close()
-	listener, err := net.Listen("tcp", *listen)
+	defer func() { result = errors.Join(result, host.Close()) }()
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", listen)
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
+	defer func() {
+		if closeErr := listener.Close(); !errors.Is(closeErr, net.ErrClosed) {
+			result = errors.Join(result, closeErr)
+		}
+	}()
 	stop, done, err := host.Serve(listener)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = stop(ctx)
+		shutdown, stopTimer := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopTimer()
+		result = errors.Join(result, stop(shutdown))
 	}()
+	if err = writeReady(host, listener, ready); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-done:
+		return err
+	}
+}
+
+func writeReady(host *fixture.Host, listener net.Listener, ready string) error {
 	token, err := host.Token("operator")
 	if err != nil {
 		return err
@@ -86,19 +108,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if *ready != "" {
-		if err = os.WriteFile(*ready, data, 0600); err != nil {
+	if ready != "" {
+		if err = os.WriteFile(ready, data, 0600); err != nil {
 			return err
 		}
 	} else {
 		fmt.Println(string(data))
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	select {
-	case <-ctx.Done():
-		return nil
-	case err := <-done:
-		return err
-	}
+	return nil
 }

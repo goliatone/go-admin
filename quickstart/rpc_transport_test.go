@@ -521,7 +521,7 @@ func assertRPCSnapshotLifecycle[T any](t *testing.T, server router.Server[T]) {
 	if err := adm.Initialize(server.Router()); err != nil {
 		t.Fatal(err)
 	}
-	inspector := server.Router().(router.RegistrationInspector)
+	inspector := requireTestValue[router.RegistrationInspector](t, server.Router(), "router.RegistrationInspector")
 	before := inspector.RegistrationSnapshot()
 	for range 3 {
 		snapshot := inspector.RegistrationSnapshot()

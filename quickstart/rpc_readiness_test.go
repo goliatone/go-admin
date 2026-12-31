@@ -12,6 +12,7 @@ import (
 	"github.com/goliatone/go-command"
 	cmdrpc "github.com/goliatone/go-command/rpc"
 	router "github.com/goliatone/go-router"
+	"github.com/stretchr/testify/require"
 )
 
 type readinessAuthorizer struct{}
@@ -69,7 +70,7 @@ func TestRPCExposureStrictStartup(t *testing.T) {
 						return cmdrpc.ResponseEnvelope[string]{}, nil
 					}
 				}
-				var endpoint cmdrpc.EndpointDefinition = cmdrpc.NewEndpoint(cmdrpc.EndpointSpec{Method: "custom"}, handler)
+				endpoint := cmdrpc.NewEndpoint(cmdrpc.EndpointSpec{Method: "custom"}, handler)
 				if kind == "opaque_endpoint" {
 					endpoint = opaqueReadinessEndpoint{endpoint}
 				}
@@ -92,12 +93,13 @@ func TestRPCExposureStrictStartup(t *testing.T) {
 			if kind == "discovery_mismatch" {
 				rt.Get(invoke+"/endpoints", func(c router.Context) error { return c.SendStatus(204) })
 			}
-			before := server.Router().(router.RegistrationInspector).RegistrationSnapshot()
+			inspector := requireTestValue[router.RegistrationInspector](t, server.Router(), "router.RegistrationInspector")
+			before := inspector.RegistrationSnapshot()
 			report := adm.RPCExposureReadiness()
 			if report.State != admin.RPCReadinessPending || report.Ready {
 				t.Fatalf("early report=%+v", report)
 			}
-			if after := server.Router().(router.RegistrationInspector).RegistrationSnapshot(); after.Revision != before.Revision || after.State != before.State {
+			if after := inspector.RegistrationSnapshot(); after.Revision != before.Revision || after.State != before.State {
 				t.Fatal("report mutated registration")
 			}
 			rt.Get("/late", func(c router.Context) error { return c.SendStatus(204) })
@@ -125,9 +127,7 @@ func TestRPCExposureStrictStartup(t *testing.T) {
 				if !found {
 					t.Fatalf("missing %s in %+v", wanted, report)
 				}
-				if err := server.Serve("invalid-address"); err != startup {
-					t.Fatalf("startup failure not sticky: %v", err)
-				}
+				require.Same(t, startup, server.Serve("invalid-address"))
 			}
 			if calls != 0 {
 				t.Fatalf("startup executed handler/factory %d times", calls)
@@ -238,24 +238,20 @@ func assertOwnedStartupFailure[T any](t *testing.T, server router.Server[T]) {
 	t.Helper()
 	cause := errors.New("invalid RPC exposure")
 	calls := 0
-	err := server.Router().(router.StartupValidatorRegistrar).RegisterStartupValidator("rpc", func() error { calls++; return cause })
+	err := requireTestValue[router.StartupValidatorRegistrar](t, server.Router(), "router.StartupValidatorRegistrar").RegisterStartupValidator("rpc", func() error { calls++; return cause })
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := server.(router.StartupInitializer).Initialize()
+	first := requireTestValue[router.StartupInitializer](t, server, "router.StartupInitializer").Initialize()
 	if !errors.Is(first, cause) {
 		t.Fatalf("Initialize=%v", first)
 	}
 	for range 3 {
-		if err := server.Serve("invalid-address"); err != first {
-			t.Fatalf("Serve=%v", err)
-		}
+		require.Same(t, first, server.Serve("invalid-address"))
 		for _, start := range []func(){server.Init, func() { server.WrappedRouter() }} {
 			func() {
 				defer func() {
-					if value := recover(); value != first {
-						t.Errorf("startup panic=%v", value)
-					}
+					require.Same(t, first, recover())
 				}()
 				start()
 				t.Error("startup accepted failure")

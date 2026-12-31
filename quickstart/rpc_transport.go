@@ -117,12 +117,8 @@ func configureRPCTransport(adm *admin.Admin, opts adminOptions) error {
 	adm.ConfigureRPCExposure(exposure)
 	mount := func(r admin.AdminRouter) error {
 		exposure.Snapshot = func() (router.RegistrationSnapshot, bool) { return rpcRegistrationSnapshot(r) }
-		if snapshot, ok := rpcRegistrationSnapshot(r); ok {
-			for _, route := range snapshot.DeclaredRoutes {
-				if (route.Method == router.POST && route.Path == cfg.InvokePath) || (route.Method == router.GET && route.Path == path.Join(cfg.InvokePath, "endpoints")) {
-					exposure.MountError = "RPC target was already registered before transport mounting."
-				}
-			}
+		if rpcTargetRegistered(r, cfg.InvokePath) {
+			exposure.MountError = "RPC target was already registered before transport mounting."
 		}
 		adm.ConfigureRPCExposure(exposure)
 		if err := mountRPCTransportRouter(adm, r, rpcServer, cfg, opts.rpcTransportConfigSet); err != nil {
@@ -341,4 +337,18 @@ func rpcStartupRegistrar(value any) router.StartupValidatorRegistrar {
 		value = underlying.UnderlyingRouter()
 	}
 	return nil
+}
+
+func rpcTargetRegistered(r admin.AdminRouter, invoke string) bool {
+	snapshot, ok := rpcRegistrationSnapshot(r)
+	if !ok {
+		return false
+	}
+	discovery := path.Join(invoke, "endpoints")
+	for _, route := range snapshot.DeclaredRoutes {
+		if route.Method == router.POST && route.Path == invoke || route.Method == router.GET && route.Path == discovery {
+			return true
+		}
+	}
+	return false
 }

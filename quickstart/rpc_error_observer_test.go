@@ -88,7 +88,12 @@ func TestRPCTransportErrorObserverHosting(t *testing.T) {
 						actor, _ := auth.ActorFromContext(ctx)
 						return errors.New("private-diagnostic-" + actor.ActorID)
 					}
-					mode := func(ctx context.Context) string { s, _ := ctx.Value(rpcDiagnosticModeKey{}).(string); return s }
+					mode := func(ctx context.Context) string {
+						if value, ok := ctx.Value(rpcDiagnosticModeKey{}).(string); ok {
+							return value
+						}
+						return ""
+					}
 					require.NoError(t, p.host.ConfigureBoundedIngress(router.BoundedIngressOptions{
 						Observer: func(_ router.IngressCancellation, e router.IngressEvent) error {
 							mu.Lock()
@@ -128,7 +133,11 @@ func TestRPCTransportErrorObserverHosting(t *testing.T) {
 						},
 						ErrorMapper: func(ctx context.Context, err error) *cmdrpc.Error {
 							record(ctx, func(r *rpcDiagnosticSnapshot) { r.Mapped++ })
-							assert.ErrorContains(t, err, private(ctx).Error())
+							if err == nil {
+								t.Error("mapper received a nil error")
+							} else {
+								assert.Contains(t, err.Error(), private(ctx).Error())
+							}
 							switch mode(ctx) {
 							case "mapper_panic":
 								panic(private(ctx))
@@ -190,7 +199,7 @@ func TestRPCTransportErrorObserverHosting(t *testing.T) {
 					if socket {
 						run := hostingStart(t, p, router.ManagedOptions{})
 						base = "http://" + run.Address()
-						transport := http.DefaultTransport.(*http.Transport).Clone()
+						transport := requireTestValue[*http.Transport](t, http.DefaultTransport, "*http.Transport").Clone()
 						t.Cleanup(transport.CloseIdleConnections)
 						client := &http.Client{Transport: transport, Timeout: 4 * time.Second}
 						request = client.Do
@@ -232,7 +241,7 @@ func TestRPCTransportErrorObserverHosting(t *testing.T) {
 							case "discovery", "discovery_denied":
 								method, url = http.MethodGet, url+"/endpoints"
 							}
-							req := httptest.NewRequest(method, url, strings.NewReader(body))
+							req := httptest.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
 							req.RequestURI = ""
 							req.Header.Set("Content-Type", "application/json")
 							req.Header.Set("X-Test-Mode", tc.name)
@@ -295,7 +304,7 @@ func TestRPCTransportErrorObserverHosting(t *testing.T) {
 							if observe {
 								assert.Equal(t, tc.stages, got.Stages)
 								for i, stage := range got.Stages {
-									if stage != rpcfiber.FailureStageParse && stage != rpcfiber.FailureStageResolve && stage != rpcfiber.FailureStageDecode && !(stage == rpcfiber.FailureStageMapping && tc.name == "mapper_invalid") {
+									if stage != rpcfiber.FailureStageParse && stage != rpcfiber.FailureStageResolve && stage != rpcfiber.FailureStageDecode && (stage != rpcfiber.FailureStageMapping || tc.name != "mapper_invalid") {
 										if tc.name == "invoke_panic" {
 											assert.Equal(t, `rpc invoke panic for method "diagnostic.test": private-diagnostic-invoke_panic`, got.Causes[i])
 										} else {
@@ -342,7 +351,11 @@ func TestRPCTransportErrorObserverCommandPolicy(t *testing.T) {
 							observed.Add(1)
 							assert.Equal(t, rpcfiber.FailureStageInvoke, event.Stage)
 							assert.Equal(t, admin.RPCMethodCommandDispatch, event.Method)
-							assert.ErrorContains(t, event.Err, "FORBIDDEN")
+							if event.Err == nil {
+								t.Error("observer received a nil error")
+							} else {
+								assert.Contains(t, event.Err.Error(), "FORBIDDEN")
+							}
 							actor, _ := auth.ActorFromContext(c.Context())
 							assert.Equal(t, "denied", actor.ActorID)
 						},
@@ -360,7 +373,7 @@ func TestRPCTransportErrorObserverCommandPolicy(t *testing.T) {
 				if socket {
 					run := hostingStart(t, p, router.ManagedOptions{})
 					base = "http://" + run.Address()
-					transport := http.DefaultTransport.(*http.Transport).Clone()
+					transport := requireTestValue[*http.Transport](t, http.DefaultTransport, "*http.Transport").Clone()
 					t.Cleanup(transport.CloseIdleConnections)
 					request = (&http.Client{Transport: transport, Timeout: 4 * time.Second}).Do
 				}
@@ -368,7 +381,7 @@ func TestRPCTransportErrorObserverCommandPolicy(t *testing.T) {
 					t.Run(actor, func(t *testing.T) {
 						payload, err := json.Marshal(map[string]any{"method": admin.RPCMethodCommandDispatch, "params": map[string]any{"data": map[string]any{"name": "rpc.transport.test"}}})
 						require.NoError(t, err)
-						req := httptest.NewRequest(http.MethodPost, base+adm.AdminAPIBasePath()+"/rpc", strings.NewReader(string(payload)))
+						req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+adm.AdminAPIBasePath()+"/rpc", strings.NewReader(string(payload)))
 						req.RequestURI = ""
 						req.Header.Set("Authorization", "Bearer test")
 						req.Header.Set("X-Test-Actor", actor)

@@ -509,16 +509,16 @@ func TestRPCErrorAdoptionProtectedLiveParity(t *testing.T) {
 				require.NoError(t, admin.RegisterSetCommand(set, service))
 				require.NoError(t, admin.RegisterSetContextMessageResultFactory[rpcParityInput, rpcParityResult](set, rpcParityCommand, func(ctx context.Context, payload map[string]any, ids []string) (rpcParityInput, error) {
 					var msg rpcParityInput
-					data, err := json.Marshal(payload)
-					if err != nil {
-						return msg, err
+					data, encodeErr := json.Marshal(payload)
+					if encodeErr != nil {
+						return msg, encodeErr
 					}
-					if err := json.Unmarshal(data, &msg); err != nil {
-						return msg, err
+					if decodeErr := json.Unmarshal(data, &msg); decodeErr != nil {
+						return msg, decodeErr
 					}
 					// Authorization before queue acceptance, in addition to service authorization.
-					if err := service.check(ctx, msg); err != nil {
-						return msg, err
+					if authErr := service.check(ctx, msg); authErr != nil {
+						return msg, authErr
 					}
 					actor, _ := auth.ActorFromContext(ctx)
 					opts, _ := command.DispatchOptionsFromContext(ctx)
@@ -553,8 +553,8 @@ func TestRPCErrorAdoptionProtectedLiveParity(t *testing.T) {
 							opts.Mode = command.ExecutionModeQueued
 						}
 						msg := req.Data.Input
-						outcome, err := bus.DispatchByNameWithOutcome(ctx, rpcParityCommand, map[string]any{"resource_id": msg.Resource, "group_id": msg.Group, "scenario": msg.Scenario}, req.Data.IDs, opts)
-						return cmdrpc.ResponseEnvelope[admin.RPCCommandDispatchResponse]{Data: admin.RPCCommandDispatchResponse{Receipt: outcome.Receipt, Result: outcome.Result}}, err
+						outcome, dispatchErr := bus.DispatchByNameWithOutcome(ctx, rpcParityCommand, map[string]any{"resource_id": msg.Resource, "group_id": msg.Group, "scenario": msg.Scenario}, req.Data.IDs, opts)
+						return cmdrpc.ResponseEnvelope[admin.RPCCommandDispatchResponse]{Data: admin.RPCCommandDispatchResponse{Receipt: outcome.Receipt, Result: outcome.Result}}, dispatchErr
 					})))
 				var serve func(net.Listener) error
 				var shutdown func(context.Context) error
@@ -582,19 +582,20 @@ func TestRPCErrorAdoptionProtectedLiveParity(t *testing.T) {
 					defer cancel()
 					assert.NoError(t, shutdown(ctx))
 					select {
-					case err := <-done:
-						assert.NoError(t, err)
+					case serveErr := <-done:
+						assert.NoError(t, serveErr)
 					case <-time.After(4 * time.Second):
 						t.Error("listener failed to stop")
 					}
 				})
+				ready, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/ready", nil)
+				require.NoError(t, err)
 				require.Eventually(t, func() bool {
-					r, e := client.Get(base + "/ready")
+					r, e := client.Do(ready.Clone(t.Context()))
 					if e != nil {
 						return false
 					}
-					_ = r.Body.Close()
-					return r.StatusCode == 204
+					return r.Body.Close() == nil && r.StatusCode == http.StatusNoContent
 				}, 3*time.Second, 10*time.Millisecond)
 				tokens := map[string]string{}
 				for id, identity := range provider.identities {
@@ -637,7 +638,7 @@ func TestRPCErrorAdoptionProtectedLiveParity(t *testing.T) {
 							}
 							body, err := json.Marshal(map[string]any{"method": method, "params": cmdrpc.RequestEnvelope[any]{Data: data, Meta: cmdrpc.RequestMeta{ActorID: "forged-owner", Tenant: "forged-tenant", RequestID: "envelope-request", CorrelationID: "envelope-correlation", Roles: []string{"admin"}, Permissions: []string{"*"}, Scope: map[string]any{"tenant_id": "forged-tenant"}}}})
 							require.NoError(t, err)
-							req, err := http.NewRequestWithContext(t.Context(), "POST", base+path.Join(adm.AdminAPIBasePath(), "rpc"), strings.NewReader(string(body)))
+							req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+path.Join(adm.AdminAPIBasePath(), "rpc"), strings.NewReader(string(body)))
 							require.NoError(t, err)
 							req.Header.Set("Content-Type", "application/json")
 							req.Header.Set("X-Request-ID", "request-"+actor)

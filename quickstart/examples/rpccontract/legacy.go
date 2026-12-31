@@ -47,7 +47,8 @@ func registerLegacy(set *admin.CommandRegistrationSet, h *Host) error {
 		if err = json.Unmarshal(raw, &input); err != nil {
 			return legacyMessage{}, err
 		}
-		input.DryRun, _ = payload["dry_run"].(bool)
+		dryRun, ok := payload["dry_run"].(bool)
+		input.DryRun = ok && dryRun
 		if err = h.Service.Authorize(ctx, input.ResourceID); err != nil {
 			return legacyMessage{}, err
 		}

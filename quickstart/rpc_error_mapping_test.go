@@ -63,20 +63,21 @@ func TestRPCTransportErrorMapper(t *testing.T) {
 						invoked++
 						return cmdrpc.ResponseEnvelope[map[string]any]{}, original
 					})))
-				req := httptest.NewRequest(http.MethodPost, path.Join(adm.AdminAPIBasePath(), "rpc"), strings.NewReader(`{"method":"mapper.test","params":{"data":{}}}`))
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path.Join(adm.AdminAPIBasePath(), "rpc"), strings.NewReader(`{"method":"mapper.test","params":{"data":{}}}`))
 				req.Header.Set("Content-Type", "application/json")
-				var resp *http.Response
-				if backend == "v2" {
-					server := router.NewFiberAdapter()
-					require.NoError(t, adm.Initialize(server.Router()))
-					resp, err = server.WrappedRouter().Test(req)
-				} else {
+				invoke := func() (*http.Response, error) {
+					if backend == "v2" {
+						server := router.NewFiberAdapter()
+						require.NoError(t, adm.Initialize(server.Router()))
+						return server.WrappedRouter().Test(req)
+					}
 					server := router.NewFiberV3Adapter()
 					require.NoError(t, adm.Initialize(server.Router()))
-					resp, err = server.WrappedRouter().Test(req)
+					return server.WrappedRouter().Test(req)
 				}
+				resp, err := invoke()
 				require.NoError(t, err)
-				defer closeResponseBody(t, resp)
+				defer func() { require.NoError(t, resp.Body.Close()) }()
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
 				body, err := io.ReadAll(resp.Body)
 				require.NoError(t, err)
