@@ -3,7 +3,9 @@ package site
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -49,7 +51,8 @@ func (p *Publishing) live(ctx context.Context, v *WebsiteView) {
 	}
 	v.CanPromote = p.allowed(ctx, WebsitePromote, uuid.Nil) && v.Predecessor == v.LiveCandidate
 	if v.Activation != "" && p.allowed(ctx, WebsiteRollback, uuid.Nil) {
-		v.CanRollback, _ = p.publisher.WasActive(ctx, v.ReadyCandidate)
+		wasActive, err := p.publisher.WasActive(ctx, v.ReadyCandidate)
+		v.CanRollback = err == nil && wasActive
 	}
 }
 func (p *Publishing) Builds(ctx context.Context, attempt, id string) (WebsiteView, error) {
@@ -108,89 +111,19 @@ func (p *Publishing) Handler(bus *admin.CommandBus, render WebsitePage) http.Han
 	p.previewRoutes(mux)
 	root := p.cfg.AdminRoot
 	index := root + BuildsPath
-	page := protectedHandler(func(w http.ResponseWriter, r *http.Request) error {
-		attempt := r.URL.Query().Get("attempt")
-		id := r.PathValue("id")
-		if id == "" {
-			id = r.URL.Query().Get("last")
-		}
-		if attempt == "" && r.PathValue("id") == "" && p.allowed(r.Context(), WebsiteBuild, uuid.Nil) {
-			next, e := p.issueAttempt(r.Context(), true)
-			if e != nil {
-				return e
-			}
-			values := url.Values{"attempt": {next}}
-			if id != "" {
-				values.Set("last", id)
-			}
-			http.Redirect(w, r, index+"?"+values.Encode(), 303)
-			return nil
-		}
-		v, e := p.Builds(r.Context(), attempt, id)
-		if e != nil {
-			return e
-		}
-		if render == nil {
-			return ErrWebsiteUnsupported
-		}
-		w.Header().Del("Content-Security-Policy")
-		return render(w, r, v)
-	})
+	page := protectedHandler(p.buildPage(index, render))
 	mux.HandleFunc("GET "+index, page)
 	mux.HandleFunc("GET "+index+"/{id}", page)
 	mux.HandleFunc("GET "+index+"/{id}/files/{key}", protectedHandler(p.candidateFile))
-	mux.HandleFunc("GET "+root+WebsiteAPI+"/builds/{id}/inputs", protectedHandler(func(w http.ResponseWriter, r *http.Request) error {
-		id := r.PathValue("id")
-		data, e := p.Export(r.Context(), id)
-		if e != nil {
-			return e
-		}
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", id+".zip"))
-		w.Header().Set("Content-Type", "application/zip")
-		_, e = w.Write(data)
-		return e
-	}))
+	mux.HandleFunc("GET "+root+WebsiteAPI+"/builds/{id}/inputs", protectedHandler(p.downloadInputs))
 	for _, op := range []string{"build", "promote", "rollback"} {
-		mux.HandleFunc("POST "+root+WebsiteAPI+"/"+op, protectedHandler(func(w http.ResponseWriter, r *http.Request) error {
-			r.Body = http.MaxBytesReader(w, r.Body, 16384)
-			if bus == nil {
-				return ErrWebsiteUnsupported
-			}
-			if r.ParseForm() != nil || !p.cfg.CheckWrite(r) {
-				return ErrWebsiteDenied
-			}
-			m := map[string]any{}
-			switch op {
-			case "build":
-				m["attempt"] = r.PostForm.Get("attempt")
-			default:
-				if !r.PostForm.Has("expected") {
-					return ErrWebsiteInvalid
-				}
-				m["candidate"] = r.PostForm.Get("candidate")
-				m["expected"] = r.PostForm.Get("expected")
-			}
-			result, e := dispatchWebsite(r.Context(), bus, "website."+op, m)
-			if e != nil {
-				return e
-			}
-			dest := index + "/" + result.Candidate
-			if op == "build" {
-				values := url.Values{"attempt": {result.Attempt}}
-				if last := r.PostForm.Get("last"); last != "" {
-					values.Set("last", last)
-				}
-				dest = index + "?" + values.Encode()
-			}
-			http.Redirect(w, r, dest, 303)
-			return nil
-		}))
+		mux.HandleFunc("POST "+root+WebsiteAPI+"/"+op, protectedHandler(p.submitBuild(bus, index, op)))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		privateHeaders(w)
 		a, ok := p.cfg.Principal(r.Context())
 		if !ok || a.ID == uuid.Nil || a.Session == "" {
-			http.Error(w, "denied", 403)
+			http.Error(w, "denied", http.StatusForbidden)
 			return
 		}
 		if r.URL.Path != path.Clean(r.URL.Path) || r.URL.EscapedPath() != r.URL.Path || strings.Contains(r.URL.Path, "\\") {
@@ -221,8 +154,7 @@ func (p *Publishing) RegisterPublishing(adm *admin.Admin, r admin.AdminRouter, s
 		return nil, e
 	}
 	if e = p.BindPanels(); e != nil {
-		handle.Close()
-		return nil, e
+		return nil, errors.Join(e, handle.Close())
 	}
 	adm.Menu().AddItem(admin.NavigationItem{ID: "website.builds", Label: "Builds", GroupTitle: "Website", Permissions: []string{WebsiteInspect}, Target: map[string]any{"url": p.cfg.AdminRoot + BuildsPath}})
 	for _, route := range p.routes() {
@@ -267,4 +199,87 @@ func (b websitePanel) AllowWrite(c router.Context) bool {
 	}
 	principal, ok := b.p.cfg.Principal(req.Context())
 	return ok && principal.ID != uuid.Nil && principal.Session != "" && b.p.cfg.CheckWrite(req)
+}
+
+func (p *Publishing) buildPage(index string, render WebsitePage) websiteHandler {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		attempt := r.URL.Query().Get("attempt")
+		id := r.PathValue("id")
+		if id == "" {
+			id = r.URL.Query().Get("last")
+		}
+		if attempt == "" && r.PathValue("id") == "" && p.allowed(r.Context(), WebsiteBuild, uuid.Nil) {
+			next, e := p.issueAttempt(r.Context(), true)
+			if e != nil {
+				return e
+			}
+			values := url.Values{"attempt": {next}}
+			if id != "" {
+				values.Set("last", id)
+			}
+			http.Redirect(w, r, index+"?"+values.Encode(), http.StatusSeeOther)
+			return nil
+		}
+		v, e := p.Builds(r.Context(), attempt, id)
+		if e != nil {
+			return e
+		}
+		if render == nil {
+			return ErrWebsiteUnsupported
+		}
+		w.Header().Del("Content-Security-Policy")
+		return render(w, r, v)
+	}
+}
+
+func (p *Publishing) submitBuild(bus *admin.CommandBus, index, op string) websiteHandler {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		if bus == nil {
+			return ErrWebsiteUnsupported
+		}
+		if r.ParseForm() != nil || !p.cfg.CheckWrite(r) {
+			return ErrWebsiteDenied
+		}
+		m := map[string]any{}
+		switch op {
+		case "build":
+			m["attempt"] = r.PostForm.Get("attempt")
+		default:
+			if !r.PostForm.Has("expected") {
+				return ErrWebsiteInvalid
+			}
+			m["candidate"] = r.PostForm.Get("candidate")
+			m["expected"] = r.PostForm.Get("expected")
+		}
+		result, e := dispatchWebsite(r.Context(), bus, "website."+op, m)
+		if e != nil {
+			return e
+		}
+		dest := index + "/" + result.Candidate
+		if op == "build" {
+			values := url.Values{"attempt": {result.Attempt}}
+			if last := r.PostForm.Get("last"); last != "" {
+				values.Set("last", last)
+			}
+			dest = index + "?" + values.Encode()
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+		return nil
+	}
+}
+
+func (p *Publishing) downloadInputs(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	data, e := p.Export(r.Context(), id)
+	if e != nil {
+		return e
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", id+".zip"))
+	w.Header().Set("Content-Type", "application/zip")
+
+	// The verified archive is a binary attachment. Never let a browser sniff it as HTML.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, e = io.Copy(w, bytes.NewReader(data))
+	return e
 }

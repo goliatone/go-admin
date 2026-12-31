@@ -78,7 +78,7 @@ func newPublicationFixture(t *testing.T) publicationFixture {
 	raw, e := sql.Open("sqlite3", filepath.Join(t.TempDir(), "site.db")+"?_journal_mode=WAL")
 	webcheck(t, e)
 	db := bun.NewDB(raw, sqlitedialect.New())
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { webcheck(t, db.Close()) })
 	for _, model := range []any{new(environments.Environment), new(content.Locale), new(content.ContentType), new(content.Content), new(content.ContentVersion), new(content.ContentTranslation)} {
 		_, e = db.ExecContext(ctx, strings.ReplaceAll(db.NewCreateTable().Model(model).String(), "::jsonb", ""))
 		webcheck(t, e)
@@ -133,7 +133,7 @@ func (f publicationFixture) publish(t *testing.T, slug string) map[string]any {
 	t.Helper()
 	row, e := f.panel.Create(f.ac, draftPayload("Initial", slug, nil))
 	webcheck(t, e)
-	id := row["id"].(string)
+	id := websiteField[string](t, row, "id")
 	row, e = f.panel.Update(f.ac, id, draftPayload("Published "+slug, slug, row))
 	webcheck(t, e)
 	row, e = f.panel.RunAction(f.ac, "submit", row, []string{id})
@@ -146,7 +146,7 @@ func TestWebsiteEditorial(t *testing.T) {
 	f := newPublicationFixture(t)
 	f.publish(t, "other")
 	row := f.publish(t, "guide")
-	id := row["id"].(string)
+	id := websiteField[string](t, row, "id")
 	older := row
 	draft, e := f.panel.Update(f.ac, id, draftPayload("Private", "new", row))
 	webcheck(t, e)
@@ -235,7 +235,7 @@ func TestWebsiteRecoveryAndRoutes(t *testing.T) {
 	ctx := f.ac.Context
 	row, e := f.panel.Create(f.ac, draftPayload("Legacy", "legacy", nil))
 	webcheck(t, e)
-	id := row["id"].(string)
+	id := websiteField[string](t, row, "id")
 	_, e = f.db.ExecContext(ctx, "UPDATE contents SET status='published', published_version=NULL WHERE id=?", id)
 	webcheck(t, e)
 	if _, e = f.p.plan(ctx, nil, ""); e == nil {
@@ -243,7 +243,7 @@ func TestWebsiteRecoveryAndRoutes(t *testing.T) {
 	}
 	row, e = f.panel.Get(f.ac, id)
 	webcheck(t, e)
-	if !row["website"].(WebsiteView).Legacy {
+	if !websiteField[WebsiteView](t, row, "website").Legacy {
 		t.Fatal("missing recovery hint")
 	}
 	row, e = f.panel.Update(f.ac, id, draftPayload("Repaired", "legacy", row))
@@ -258,7 +258,7 @@ func TestWebsiteRecoveryAndRoutes(t *testing.T) {
 		t.Fatal("republish")
 	}
 	bad := draftPayload("bad", "bad", row)
-	s := bad["snapshot"].(content.ContentVersionSnapshot)
+	s := websiteField[content.ContentVersionSnapshot](t, bad, "snapshot")
 	delete(s.Translations[0].Content, "path")
 	row, e = f.panel.Update(f.ac, id, bad)
 	webcheck(t, e)
@@ -268,14 +268,14 @@ func TestWebsiteRecoveryAndRoutes(t *testing.T) {
 		t.Fatal("missing route")
 	}
 	bad = draftPayload("bad", "bad", row)
-	s = bad["snapshot"].(content.ContentVersionSnapshot)
+	s = websiteField[content.ContentVersionSnapshot](t, bad, "snapshot")
 	s.Translations[0].Content["image"] = "https://outside.invalid/tracker"
 	row, e = f.panel.Update(f.ac, id, bad)
 	webcheck(t, e)
 	mux := http.NewServeMux()
 	f.p.previewRoutes(mux)
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", row["website"].(WebsiteView).PreviewURL, nil))
+	mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", websiteField[WebsiteView](t, row, "website").PreviewURL, nil))
 	if w.Code == 200 {
 		t.Fatal("external image")
 	}
@@ -286,20 +286,20 @@ func TestWebsiteLocaleEdit(t *testing.T) {
 	f := newPublicationFixture(t)
 	row := f.publish(t, "guide")
 	form := map[string]any{"revision": row["revision"], "expected": row["expected"], "editor_fields": map[string]any{"title": "Guide FR", "path": "/guide", "body": "Bonjour"}}
-	saved, e := f.panel.Update(f.ac, row["id"].(string), form)
+	saved, e := f.panel.Update(f.ac, websiteField[string](t, row, "id"), form)
 	webcheck(t, e)
-	translations := saved["snapshot"].(content.ContentVersionSnapshot).Translations
+	translations := websiteField[content.ContentVersionSnapshot](t, saved, "snapshot").Translations
 	if len(translations) != 2 || saved["title"] != "Guide FR" {
 		t.Fatal("lost translation", translations)
 	}
 	en := f.ac
 	en.Locale = "en"
-	again, e := f.panel.Get(en, row["id"].(string))
+	again, e := f.panel.Get(en, websiteField[string](t, row, "id"))
 	webcheck(t, e)
 	if again["title"] != "Published guide" {
 		t.Fatal("overwrote original locale", again["title"])
 	}
-	if _, e = f.panel.Update(f.ac, row["id"].(string), form); !errors.Is(e, admin.ErrEditorialConflict) {
+	if _, e = f.panel.Update(f.ac, websiteField[string](t, row, "id"), form); !errors.Is(e, admin.ErrEditorialConflict) {
 		t.Fatal("missed conflict", e)
 	}
 }
@@ -356,10 +356,10 @@ func TestWebsiteRequiredFormFields(t *testing.T) {
 	webcheck(t, e)
 	row, e := f.panel.Create(f.ac, map[string]any{"slug": "entry", "editor_fields": map[string]any{"title": "Entry", "slug": "entry"}})
 	webcheck(t, e)
-	id := row["id"].(string)
+	id := websiteField[string](t, row, "id")
 	row, e = f.panel.Update(f.ac, id, map[string]any{"expected": row["expected"], "revision": row["revision"], "editor_fields": map[string]any{"title": "Edited"}})
 	webcheck(t, e)
-	fields := row["content"].(map[string]any)
+	fields := websiteField[map[string]any](t, row, "content")
 	if fields["title"] != "Edited" || fields["slug"] != "entry" {
 		t.Fatal(fields)
 	}
@@ -410,7 +410,7 @@ func TestWebsiteDraftMedia(t *testing.T) {
 	f := newPublicationFixture(t)
 	ctx := f.ac.Context
 	row := f.publish(t, "guide")
-	id := row["id"].(string)
+	id := websiteField[string](t, row, "id")
 	row, e := f.panel.Update(f.ac, id, draftPayload("Next", "guide", row))
 	webcheck(t, e)
 	cfg := f.cfg
@@ -422,12 +422,12 @@ func TestWebsiteDraftMedia(t *testing.T) {
 	cfg.Media = map[uuid.UUID]pub.Asset{media: {Path: "new.png", MediaType: "image/png", SHA256: h}}
 	project := cfg.Publication.Scope.Project
 	cfg.Publication.Scope.Project = func(src cms.PublicationSource) (cms.PublicationView, bool, error) {
-		v, ok, e := project(src)
+		v, ok, projectErr := project(src)
 		if src.Title == "Next" {
 			v.Links = map[string]cms.PublicationRef{"image": {Kind: "media", ID: media}}
 			v.Fields["image"] = "/help/new.png"
 		}
-		return v, ok, e
+		return v, ok, projectErr
 	}
 	p, e := OpenPublishing(ctx, cfg)
 	webcheck(t, e)
@@ -466,4 +466,13 @@ func TestWebsiteDraftMedia(t *testing.T) {
 	if len(plan.Assets) != 2 {
 		t.Fatal("published asset missing")
 	}
+}
+
+func websiteField[T any](t *testing.T, row map[string]any, key string) T {
+	t.Helper()
+	v, ok := row[key].(T)
+	if !ok {
+		t.Fatalf("unexpected %s type %T", key, row[key])
+	}
+	return v
 }

@@ -26,7 +26,7 @@ func (c websiteCommand[T]) Execute(ctx context.Context, m T) error {
 	return err
 }
 
-func registerWebsiteCommand[T any](set *admin.CommandRegistrationSet, name string, parse func(map[string]any) T, run func(context.Context, T) (WebsiteResult, error)) error {
+func registerWebsiteCommand[T any](set *admin.CommandRegistrationSet, name string, parse func(string, string) T, run func(context.Context, T) (WebsiteResult, error)) error {
 	if err := admin.RegisterSetCommand[T](set, &websiteCommand[T]{run}); err != nil {
 		return err
 	}
@@ -36,17 +36,18 @@ func registerWebsiteCommand[T any](set *admin.CommandRegistrationSet, name strin
 			return zero, ErrWebsiteInvalid
 		}
 		if name == WebsiteBuild {
-			if _, ok := m["attempt"].(string); !ok || len(m) != 1 {
+			attempt, ok := m["attempt"].(string)
+			if !ok || len(m) != 1 {
 				return zero, ErrWebsiteInvalid
 			}
-		} else {
-			_, c := m["candidate"].(string)
-			_, a := m["expected"].(string)
-			if !c || !a || len(m) != 2 {
-				return zero, ErrWebsiteInvalid
-			}
+			return parse(attempt, ""), nil
 		}
-		return parse(m), nil
+		candidate, c := m["candidate"].(string)
+		expected, a := m["expected"].(string)
+		if !c || !a || len(m) != 2 {
+			return zero, ErrWebsiteInvalid
+		}
+		return parse(candidate, expected), nil
 	})
 }
 
@@ -58,20 +59,20 @@ func (p *Publishing) RegisterCommands(bus *admin.CommandBus) (admin.CommandRegis
 	if err != nil {
 		return nil, err
 	}
-	err = registerWebsiteCommand(set, WebsiteBuild, func(m map[string]any) BuildWebsite { return BuildWebsite{m["attempt"].(string)} }, p.build)
+	err = registerWebsiteCommand(set, WebsiteBuild, func(attempt, _ string) BuildWebsite { return BuildWebsite{attempt} }, p.build)
 	if err != nil {
 		return nil, err
 	}
-	err = registerWebsiteCommand(set, WebsitePromote, func(m map[string]any) PromoteWebsite {
-		return PromoteWebsite{m["candidate"].(string), m["expected"].(string)}
+	err = registerWebsiteCommand(set, WebsitePromote, func(candidate, expected string) PromoteWebsite {
+		return PromoteWebsite{candidate, expected}
 	}, func(ctx context.Context, m PromoteWebsite) (WebsiteResult, error) {
 		return p.activate(ctx, WebsitePromote, m.Candidate, m.Expected)
 	})
 	if err != nil {
 		return nil, err
 	}
-	err = registerWebsiteCommand(set, WebsiteRollback, func(m map[string]any) RollbackWebsite {
-		return RollbackWebsite{m["candidate"].(string), m["expected"].(string)}
+	err = registerWebsiteCommand(set, WebsiteRollback, func(candidate, expected string) RollbackWebsite {
+		return RollbackWebsite{candidate, expected}
 	}, func(ctx context.Context, m RollbackWebsite) (WebsiteResult, error) {
 		return p.activate(ctx, WebsiteRollback, m.Candidate, m.Expected)
 	})
@@ -174,28 +175,7 @@ func (cli WebsiteCLI) Run(ctx context.Context, args ...string) (WebsiteResult, e
 		if args[0] == "attempt" {
 			return p.Attempt(ctx, args[1])
 		}
-		if !p.allowed(ctx, WebsiteInspect, uuid.Nil) {
-			return empty, ErrWebsiteDenied
-		}
-		data, e := p.Export(ctx, args[1])
-		if e != nil {
-			return empty, e
-		}
-		c := p.cfg.Site
-		c.Root, e = os.MkdirTemp(c.Root, ".replay-")
-		if e != nil {
-			return empty, ErrWebsiteFailed
-		}
-		defer os.RemoveAll(c.Root)
-		q, e := pub.Open(ctx, c)
-		if e != nil {
-			return empty, ErrWebsiteFailed
-		}
-		rebuilt, e := q.Rebuild(ctx, data, args[1])
-		if e != nil {
-			return empty, websiteError(e)
-		}
-		return WebsiteResult{Candidate: rebuilt.ID, Status: "verified"}, nil
+		return p.replay(ctx, args[1])
 	case "promote", "rollback":
 		if len(args) != 3 {
 			break
@@ -203,4 +183,33 @@ func (cli WebsiteCLI) Run(ctx context.Context, args ...string) (WebsiteResult, e
 		return dispatchWebsite(ctx, cli.Bus, "website."+args[0], map[string]any{"candidate": args[1], "expected": args[2]})
 	}
 	return empty, ErrWebsiteInvalid
+}
+
+func (p *Publishing) replay(ctx context.Context, id string) (empty WebsiteResult, result error) {
+	if !p.allowed(ctx, WebsiteInspect, uuid.Nil) {
+		return empty, ErrWebsiteDenied
+	}
+	data, e := p.Export(ctx, id)
+	if e != nil {
+		return empty, e
+	}
+	c := p.cfg.Site
+	c.Root, e = os.MkdirTemp(c.Root, ".replay-")
+	if e != nil {
+		return empty, ErrWebsiteFailed
+	}
+	defer func() {
+		if err := os.RemoveAll(c.Root); err != nil && result == nil {
+			result = ErrWebsiteFailed
+		}
+	}()
+	q, e := pub.Open(ctx, c)
+	if e != nil {
+		return empty, ErrWebsiteFailed
+	}
+	rebuilt, e := q.Rebuild(ctx, data, id)
+	if e != nil {
+		return empty, websiteError(e)
+	}
+	return WebsiteResult{Candidate: rebuilt.ID, Status: "verified"}, nil
 }

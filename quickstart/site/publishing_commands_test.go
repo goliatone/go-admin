@@ -3,6 +3,7 @@ package site
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -26,7 +27,7 @@ func websiteCLI(t *testing.T, p *Publishing) WebsiteCLI {
 	b := admin.NewCommandBus(true)
 	h, e := p.RegisterCommands(b)
 	webcheck(t, e)
-	t.Cleanup(func() { h.Close() })
+	t.Cleanup(func() { webcheck(t, h.Close()) })
 	return WebsiteCLI{p, b}
 }
 func TestWebsiteCommands(t *testing.T) {
@@ -34,7 +35,7 @@ func TestWebsiteCommands(t *testing.T) {
 	ctx := f.ac.Context
 	f.publish(t, "other")
 	row := f.publish(t, "guide")
-	id := row["id"].(string)
+	id := websiteField[string](t, row, "id")
 	p := f.p
 	cli := websiteCLI(t, p)
 	v, e := p.Builds(ctx, "", "")
@@ -100,7 +101,11 @@ func TestWebsiteCommands(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	download := "/ops/api/website/builds/" + a.Candidate + "/inputs"
-	if !bytes.Equal(archive, request(ctx, "GET", download, "").Body.Bytes()) {
+	downloadResponse := request(ctx, "GET", download, "")
+	if downloadResponse.Header().Get("Content-Type") != "application/zip" || downloadResponse.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(downloadResponse.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatal("unsafe archive response headers", downloadResponse.Header())
+	}
+	if !bytes.Equal(archive, downloadResponse.Body.Bytes()) {
 		t.Fatal("bad export")
 	}
 	for _, perm := range []string{WebsiteInspect, WebsiteExport} {
@@ -150,7 +155,7 @@ func TestWebsiteCommands(t *testing.T) {
 	if v.CanRollback || !v.CanPromote {
 		t.Fatal("never-active rollback offered", v)
 	}
-	if _, e = next.Run(ctx, "promote", b.Candidate, ""); e != ErrWebsiteStale {
+	if _, e = next.Run(ctx, "promote", b.Candidate, ""); !errors.Is(e, ErrWebsiteStale) {
 		t.Fatal("stale activation", e)
 	}
 	live, e := next.Run(ctx, "promote", b.Candidate, active.Activation)
@@ -220,8 +225,8 @@ func TestWebsiteOverlap(t *testing.T) {
 	results := make(chan WebsiteResult, 2)
 	ids := []string{}
 	for range 2 {
-		issue, e := cli.Run(ctx, "issue")
-		webcheck(t, e)
+		issue, runErr := cli.Run(ctx, "issue")
+		webcheck(t, runErr)
 		ids = append(ids, issue.Attempt)
 		wg.Go(func() {
 			r, err := cli.Run(ctx, "build", issue.Attempt)
@@ -246,8 +251,8 @@ func TestWebsiteOverlap(t *testing.T) {
 	wg.Wait()
 	for range 2 {
 		r := <-results
-		got, e := f.p.Attempt(ctx, r.Attempt)
-		webcheck(t, e)
+		got, runErr := f.p.Attempt(ctx, r.Attempt)
+		webcheck(t, runErr)
 		if r != got || got.Status != "ready" {
 			t.Fatal(got)
 		}
@@ -255,10 +260,13 @@ func TestWebsiteOverlap(t *testing.T) {
 	token, e := p.IssueAttempt(ctx)
 	webcheck(t, e)
 	actor, _ := cfg.Principal(ctx)
-	lock, e := attemptLock(filepath.Join(p.attemptDir(), token+".lock"), false)
+	dir, openErr := p.attemptRoot(false)
+	webcheck(t, openErr)
+	defer func() { webcheck(t, dir.Close()) }()
+	lock, e := attemptLock(dir, token+".lock", false)
 	webcheck(t, e)
-	webcheck(t, p.storeReceipt(websiteReceipt{Actor: actor.ID, Scope: p.scope, WebsiteResult: WebsiteResult{Attempt: token, Status: "running"}}))
-	lock.Close()
+	webcheck(t, writeAttemptFile(dir, token, websiteReceipt{Actor: actor.ID, Scope: p.scope, WebsiteResult: WebsiteResult{Attempt: token, Status: "running"}}))
+	webcheck(t, lock.Close())
 	lost, e := f.p.Attempt(ctx, token)
 	webcheck(t, e)
 	if lost.Status != "interrupted" {
@@ -295,7 +303,7 @@ func TestWebsiteHostRegistration(t *testing.T) {
 		return c.Render("resources/website/builds", router.ViewContext{"website": v})
 	})
 	webcheck(t, e)
-	defer handle.Close()
+	defer func() { webcheck(t, handle.Close()) }()
 	cli := WebsiteCLI{Service: p, Bus: adm.Commands()}
 	token, e := cli.Run(f.ac.Context, "issue")
 	webcheck(t, e)
@@ -341,5 +349,24 @@ func TestWebsiteThemeChange(t *testing.T) {
 	webcheck(t, e)
 	if v.LiveState != "unknown" || v.CanPromote || v.CanRollback {
 		t.Fatal("damaged activation trusted", v)
+	}
+}
+
+func TestWebsiteAttemptFilesStayLocal(t *testing.T) {
+	f := newPublicationFixture(t)
+	p, ctx := f.p, f.ac.Context
+	webcheck(t, p.Initialize(ctx))
+	token, err := p.IssueAttempt(ctx)
+	webcheck(t, err)
+	for _, suffix := range []string{".json", ".lock"} {
+		name := filepath.Join(p.attemptDir(), token+suffix)
+		outside := filepath.Join(t.TempDir(), token+suffix)
+		webcheck(t, os.Rename(name, outside))
+		webcheck(t, os.Symlink(outside, name))
+		if _, attemptErr := p.attempt(ctx, token, true); attemptErr == nil {
+			t.Fatalf("accepted external %s", suffix)
+		}
+		webcheck(t, os.Remove(name))
+		webcheck(t, os.Rename(outside, name))
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -12,35 +13,65 @@ import (
 )
 
 type websiteReceipt struct {
-	Inventory map[string]string `json:",omitempty"`
+	Inventory map[string]string `json:"inventory,omitempty"`
 	Actor     uuid.UUID
 	Scope     string
 	WebsiteResult
 }
 
 func (p *Publishing) attemptDir() string { return filepath.Join(p.cfg.Site.Root, p.scope, "attempts") }
-func (p *Publishing) storeReceipt(a websiteReceipt) error {
-	return p.writeAttemptFile(a.Attempt, a)
+
+// Keep the same directory handle for the lock and all receipt operations.
+func (p *Publishing) attemptRoot(create bool) (dir *os.Root, result error) {
+	base, err := os.OpenRoot(p.cfg.Site.Root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := base.Close(); closeErr != nil {
+			if dir != nil {
+				closeErr = errors.Join(closeErr, dir.Close())
+				dir = nil
+			}
+			result = errors.Join(result, closeErr)
+		}
+	}()
+	name := filepath.Join(p.scope, "attempts")
+	if create {
+		if err = base.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+	}
+	info, err := base.Lstat(name)
+	if err != nil || !info.IsDir() {
+		return nil, ErrWebsiteInvalid
+	}
+	return base.OpenRoot(name)
 }
 
-func (p *Publishing) writeAttemptFile(name string, a websiteReceipt) error {
-	dir := p.attemptDir()
-	f, err := os.CreateTemp(dir, ".receipt-")
+func closeAttempt(c io.Closer, result *error) {
+	if err := c.Close(); err != nil {
+		*result = errors.Join(*result, ErrWebsiteFailed)
+	}
+}
+
+func writeAttemptFile(dir *os.Root, name string, a websiteReceipt) error {
+	tmp := ".receipt-" + uuid.NewString()
+	f, err := dir.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
 	err = json.NewEncoder(f).Encode(a)
 	if err == nil {
 		err = f.Sync()
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = dir.Rename(tmp, name+".json")
 	}
-	if err = os.Rename(f.Name(), filepath.Join(dir, name+".json")); err != nil {
-		return err
+	if err != nil {
+		return errors.Join(err, dir.Remove(tmp))
 	}
-	d, err := os.Open(dir)
+	d, err := dir.Open(".")
 	if err != nil {
 		return err
 	}
@@ -52,62 +83,71 @@ func (p *Publishing) IssueAttempt(ctx context.Context) (string, error) {
 
 // Browser navigation reuses one unclaimed attempt per actor and site.
 // Explicit CLI issues remain independent. Only issuance holds the index lock.
-func (p *Publishing) issueAttempt(ctx context.Context, reuse bool) (string, error) {
+func (p *Publishing) issueAttempt(ctx context.Context, reuse bool) (id string, result error) {
 	if !p.allowed(ctx, WebsiteBuild, uuid.Nil) || !p.allowed(ctx, WebsiteInspect, uuid.Nil) {
 		return "", ErrWebsiteDenied
 	}
 	actor, _ := p.cfg.Principal(ctx)
-	dir := p.attemptDir()
-	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+	root, err := p.attemptRoot(true)
+	if err != nil {
 		return "", ErrWebsiteFailed
 	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return "", ErrWebsiteFailed
-	}
+	defer closeAttempt(root, &result)
 	index := "pending-" + actor.ID.String()
 	if reuse {
-		guard, e := pendingLock(ctx, filepath.Join(dir, index+".lock"))
-		if e != nil {
+		guard, lockErr := pendingLock(ctx, root, index+".lock")
+		if lockErr != nil {
 			return "", ErrWebsiteFailed
 		}
-		defer guard.Close()
-		raw, e := os.ReadFile(filepath.Join(dir, index+".json"))
-		if e == nil {
-			var last websiteReceipt
-			if json.Unmarshal(raw, &last) != nil || last.Actor != actor.ID || last.Scope != p.scope || !validAttemptID(last.Attempt) {
-				return "", ErrWebsiteFailed
-			}
-			current, e := p.readReceipt(last.Attempt, actor.ID)
-			if e != nil {
-				return "", e
-			}
-			if current.Status == "issued" {
-				return current.Attempt, nil
-			}
-		} else if !os.IsNotExist(e) {
-			return "", ErrWebsiteFailed
+		defer closeAttempt(guard, &result)
+		if pending, lookupErr := p.pendingAttempt(root, index, actor.ID); lookupErr != nil || pending != "" {
+			return pending, lookupErr
 		}
 	}
-	a := websiteReceipt{Actor: actor.ID, Scope: p.scope, WebsiteResult: WebsiteResult{Attempt: uuid.NewString(), Status: "issued"}}
-	lock, err := attemptLock(filepath.Join(dir, a.Attempt+".lock"), true)
+	return p.createAttempt(root, actor.ID, index, reuse)
+}
+
+func (p *Publishing) pendingAttempt(root *os.Root, index string, actor uuid.UUID) (string, error) {
+	raw, err := root.ReadFile(index + ".json")
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	var last websiteReceipt
+	if err != nil || json.Unmarshal(raw, &last) != nil || last.Actor != actor || last.Scope != p.scope || !validAttemptID(last.Attempt) {
+		return "", ErrWebsiteFailed
+	}
+	current, err := p.readReceipt(root, last.Attempt, actor)
+	if err != nil {
+		return "", err
+	}
+	if current.Status == "issued" {
+		return current.Attempt, nil
+	}
+	return "", nil
+}
+
+func (p *Publishing) createAttempt(root *os.Root, actor uuid.UUID, index string, reuse bool) (id string, result error) {
+	a := websiteReceipt{Actor: actor, Scope: p.scope, WebsiteResult: WebsiteResult{Attempt: uuid.NewString(), Status: "issued"}}
+
+	lock, err := attemptLock(root, a.Attempt+".lock", true)
 	if err != nil || lock == nil {
 		return "", ErrWebsiteFailed
 	}
-	defer lock.Close()
-	if p.storeReceipt(a) != nil || (reuse && p.writeAttemptFile(index, a) != nil) {
+	defer closeAttempt(lock, &result)
+	if writeAttemptFile(root, a.Attempt, a) != nil || (reuse && writeAttemptFile(root, index, a) != nil) {
 		return "", ErrWebsiteFailed
 	}
 	return a.Attempt, nil
 }
 
 // Wait only for a concurrent index update, never for rendering.
-func pendingLock(ctx context.Context, path string) (*os.File, error) {
+func pendingLock(ctx context.Context, root *os.Root, name string) (*os.File, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	for {
-		f, err := attemptLock(path, true)
+		f, err := attemptLock(root, name, true)
 		if os.IsExist(err) {
-			f, err = attemptLock(path, false)
+			f, err = attemptLock(root, name, false)
 		}
 		if err != nil || f != nil {
 			return f, err
@@ -125,9 +165,12 @@ func validAttemptID(id string) bool {
 	return e == nil && uid != uuid.Nil && uid.String() == id
 }
 
-func (p *Publishing) readReceipt(id string, actor uuid.UUID) (websiteReceipt, error) {
+func (p *Publishing) readReceipt(root *os.Root, id string, actor uuid.UUID) (websiteReceipt, error) {
 	var a websiteReceipt
-	raw, err := os.ReadFile(filepath.Join(p.attemptDir(), id+".json"))
+	if !validAttemptID(id) {
+		return a, ErrWebsiteInvalid
+	}
+	raw, err := root.ReadFile(id + ".json")
 	if err != nil || json.Unmarshal(raw, &a) != nil || a.Attempt != id || a.Actor != actor || a.Scope != p.scope {
 		return websiteReceipt{}, ErrWebsiteDenied
 	}
@@ -138,7 +181,7 @@ func (p *Publishing) Attempt(ctx context.Context, id string) (WebsiteResult, err
 	a, err := p.attempt(ctx, id, false)
 	return a.WebsiteResult, err
 }
-func (p *Publishing) attempt(ctx context.Context, id string, build bool) (websiteReceipt, error) {
+func (p *Publishing) attempt(ctx context.Context, id string, build bool) (receipt websiteReceipt, result error) {
 	var empty websiteReceipt
 	if !p.allowed(ctx, WebsiteInspect, uuid.Nil) || build && !p.allowed(ctx, WebsiteBuild, uuid.Nil) {
 		return empty, ErrWebsiteDenied
@@ -147,13 +190,19 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (websit
 	if !validAttemptID(id) {
 		return empty, ErrWebsiteInvalid
 	}
-	dir := p.attemptDir()
-	if info, e := os.Lstat(dir); e != nil || !info.IsDir() {
+	root, openErr := p.attemptRoot(false)
+	if openErr != nil {
 		return empty, ErrWebsiteInvalid
 	}
+	defer closeAttempt(root, &result)
+	return p.inspectAttempt(ctx, root, id, actor.ID, build)
+}
+
+func (p *Publishing) inspectAttempt(ctx context.Context, root *os.Root, id string, actor uuid.UUID, build bool) (receipt websiteReceipt, result error) {
+	var empty websiteReceipt
 	// A refresh must not claim an issued attempt ahead of its first POST.
 	if !build {
-		a, err := p.readReceipt(id, actor.ID)
+		a, err := p.readReceipt(root, id, actor)
 		if err != nil {
 			return empty, err
 		}
@@ -161,14 +210,14 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (websit
 			return a, nil
 		}
 	}
-	lock, err := attemptLock(filepath.Join(dir, id+".lock"), false)
+	lock, err := attemptLock(root, id+".lock", false)
 	if err != nil {
 		return empty, ErrWebsiteInvalid
 	}
 	if lock != nil {
-		defer lock.Close()
+		defer closeAttempt(lock, &result)
 	}
-	a, err := p.readReceipt(id, actor.ID)
+	a, err := p.readReceipt(root, id, actor)
 	if err != nil {
 		return empty, err
 	}
@@ -176,10 +225,15 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (websit
 		a.Status = "running"
 		return a, nil
 	}
+	return p.resolveAttempt(ctx, root, a, build)
+}
+
+func (p *Publishing) resolveAttempt(ctx context.Context, root *os.Root, a websiteReceipt, build bool) (websiteReceipt, error) {
+	var empty websiteReceipt
 	switch a.Status {
 	case "running":
 		a.Status = "interrupted"
-		if p.storeReceipt(a) != nil {
+		if writeAttemptFile(root, a.Attempt, a) != nil {
 			return empty, ErrWebsiteFailed
 		}
 	case "issued":
@@ -187,41 +241,15 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (websit
 			return a, nil
 		}
 		a.Status = "running"
-		if p.storeReceipt(a) != nil {
+		if writeAttemptFile(root, a.Attempt, a) != nil {
 			return empty, ErrWebsiteFailed
 		}
-		run, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
-		defer cancel()
-		in, e := p.planForAttempt(run, nil, "", &a)
-		if e == nil {
-			c, err := p.publisher.Build(run, in)
-			e = err
-			if err == nil {
-				a.Candidate = c.ID
-			}
-		}
-		if run.Err() != nil {
-			e = run.Err()
-		}
-		if e != nil {
-			a.Status = "failed"
-			if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
-				a.Status = "cancelled"
-			}
-			a.Candidate = ""
-			a.Inventory = nil
-			a.Diagnostic = websiteError(e).Error()
-			if a.Status == "cancelled" {
-				a.Diagnostic = "cancelled"
-			}
-		} else {
-			a.Status = "ready"
-		}
-		if p.storeReceipt(a) != nil {
+		p.buildAttempt(ctx, &a)
+		if writeAttemptFile(root, a.Attempt, a) != nil {
 			return empty, ErrWebsiteFailed
 		}
 	case "ready":
-		if _, err = p.publisher.Verify(ctx, a.Candidate); err != nil {
+		if _, err := p.publisher.Verify(ctx, a.Candidate); err != nil {
 			return empty, ErrWebsiteFailed
 		}
 	case "cancelled", "failed", "interrupted":
@@ -229,4 +257,34 @@ func (p *Publishing) attempt(ctx context.Context, id string, build bool) (websit
 		return empty, ErrWebsiteInvalid
 	}
 	return a, nil
+}
+
+func (p *Publishing) buildAttempt(ctx context.Context, a *websiteReceipt) {
+	run, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
+	defer cancel()
+	in, e := p.planForAttempt(run, nil, "", a)
+	if e == nil {
+		c, err := p.publisher.Build(run, in)
+		e = err
+		if err == nil {
+			a.Candidate = c.ID
+		}
+	}
+	if run.Err() != nil {
+		e = run.Err()
+	}
+	if e != nil {
+		a.Status = "failed"
+		if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
+			a.Status = "cancelled"
+		}
+		a.Candidate = ""
+		a.Inventory = nil
+		a.Diagnostic = websiteError(e).Error()
+		if a.Status == "cancelled" {
+			a.Diagnostic = "cancelled"
+		}
+	} else {
+		a.Status = "ready"
+	}
 }

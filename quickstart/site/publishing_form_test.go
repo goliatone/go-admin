@@ -82,7 +82,7 @@ func TestWebsiteCreateLocale(t *testing.T) {
 		req.Header.Set("Origin", "https://example.org")
 		resp, e := server.WrappedRouter().Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
 		webcheck(t, e)
-		defer resp.Body.Close()
+		defer func() { webcheck(t, resp.Body.Close()) }()
 		raw, e := io.ReadAll(resp.Body)
 		webcheck(t, e)
 		return resp.StatusCode, string(raw), resp.Header.Get("Location")

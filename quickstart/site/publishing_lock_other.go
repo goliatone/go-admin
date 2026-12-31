@@ -4,4 +4,4 @@ package site
 
 import "os"
 
-func attemptLock(string, bool) (*os.File, error) { return nil, ErrWebsiteUnsupported }
+func attemptLock(*os.Root, string, bool) (*os.File, error) { return nil, ErrWebsiteUnsupported }

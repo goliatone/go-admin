@@ -32,18 +32,15 @@ type Publishing struct {
 // initializes a new local root with go-site before the first publication.
 func OpenPublishing(ctx context.Context, c PublishingConfig) (*Publishing, error) {
 	scope := c.Publication.Scope
-	if c.CMS == nil || c.Allow == nil || c.Principal == nil || c.Audit == nil || c.Workflow == nil || c.CheckWrite == nil || scope.EnvironmentID == uuid.Nil || scope.Project == nil || scope.Site != c.Site.Scope.Site || scope.Channel != c.Site.Scope.Channel || len(scope.ContentTypes) == 0 || !slices.Equal(c.Publication.Locales, c.Site.Locales) {
+	if !validPublicationConfig(c) {
 		return nil, ErrWebsiteInvalid
 	}
 	c.AdminRoot = strings.TrimSuffix(c.AdminRoot, "/")
 	if c.AdminRoot != "" && (path.Clean(c.AdminRoot) != c.AdminRoot || !strings.HasPrefix(c.AdminRoot, "/") || strings.ContainsAny(c.AdminRoot, "?#%{}\\ ")) {
 		return nil, ErrWebsiteInvalid
 	}
-	for _, id := range scope.ContentTypes {
-		b, ok := c.Types[id]
-		if !ok || id == uuid.Nil || (!b.Supporting && (b.Template == "" || b.Delivery.ID != id.String())) {
-			return nil, ErrWebsiteInvalid
-		}
+	if !validPublicationTypes(c) {
+		return nil, ErrWebsiteInvalid
 	}
 	if c.Timeout <= 0 {
 		c.Timeout = time.Minute
@@ -59,7 +56,10 @@ func OpenPublishing(ctx context.Context, c PublishingConfig) (*Publishing, error
 		return nil, ErrWebsiteInvalid
 	}
 	c.Site.Render = checkedRenderer(c.Site.Render)
-	data, _ := json.Marshal([]any{c.Site.Scope, scope.EnvironmentID})
+	data, err := json.Marshal([]any{c.Site.Scope, scope.EnvironmentID})
+	if err != nil {
+		return nil, ErrWebsiteInvalid
+	}
 	key := pub.Digest(data)
 	// Keep candidates in separate environments even if a host shares the parent directory.
 	p, err := openScopedPublisher(ctx, c, key)
@@ -103,7 +103,7 @@ func websiteError(e error) error {
 	return ErrWebsiteFailed
 }
 
-func (p *Publishing) revision(ctx context.Context, id uuid.UUID) (WebsiteRevision, content.EditorialState, error) {
+func (p *Publishing) revisionMetadata(ctx context.Context, id uuid.UUID) (WebsiteRevision, content.EditorialState, error) {
 	var r WebsiteRevision
 	var state content.EditorialState
 	if id == uuid.Nil || !p.allowed(ctx, EntryRead, id) {
@@ -119,28 +119,20 @@ func (p *Publishing) revision(ctx context.Context, id uuid.UUID) (WebsiteRevisio
 	if err != nil || rec == nil || rec.ID != id || rec.EnvironmentID != scope.EnvironmentID || !slices.Contains(scope.ContentTypes, rec.ContentTypeID) {
 		return r, state, ErrWebsiteDenied
 	}
-	data, _ := json.Marshal([]any{p.scope, state})
-	r = WebsiteRevision{Entry: id, Type: rec.ContentTypeID, Slug: rec.Slug, Expected: pub.Digest(data), Revision: state.DraftHead, Legacy: state.PublishedVersion == nil && state.Status == "published"}
+	return p.describeRevision(rec, state)
+}
+
+func (p *Publishing) describeRevision(rec *content.Content, state content.EditorialState) (WebsiteRevision, content.EditorialState, error) {
+	var r WebsiteRevision
+	data, err := json.Marshal([]any{p.scope, state})
+	if err != nil {
+		return r, state, ErrWebsiteFailed
+	}
+	r = WebsiteRevision{Entry: rec.ID, Type: rec.ContentTypeID, Slug: rec.Slug, Expected: pub.Digest(data), Revision: state.DraftHead, Legacy: state.PublishedVersion == nil && state.Status == "published"}
 	if state.PublishedVersion != nil {
 		r.Published = *state.PublishedVersion
 	}
-	if r.Revision > 0 {
-		vs, err := svc.ListVersions(ctx, id)
-		if err != nil {
-			return r, state, ErrWebsiteFailed
-		}
-		found := false
-		for _, v := range vs {
-			if v != nil && v.ContentID == id && v.Version == r.Revision {
-				r.Snapshot = v.Snapshot
-				found = true
-				break
-			}
-		}
-		if !found {
-			return r, state, ErrWebsiteStale
-		}
-	} else {
+	if r.Revision <= 0 {
 		r.Snapshot.Metadata = rec.Metadata
 		for _, t := range rec.Translations {
 			if t == nil || t.Locale == nil {
@@ -149,6 +141,39 @@ func (p *Publishing) revision(ctx context.Context, id uuid.UUID) (WebsiteRevisio
 			r.Snapshot.Translations = append(r.Snapshot.Translations, content.ContentVersionTranslationSnapshot{Locale: t.Locale.Code, Title: t.Title, Summary: t.Summary, Content: t.Content})
 		}
 	}
+
+	return r, state, nil
+}
+
+func (p *Publishing) revision(ctx context.Context, id uuid.UUID) (WebsiteRevision, content.EditorialState, error) {
+	r, state, err := p.revisionMetadata(ctx, id)
+	if err != nil {
+		return r, state, err
+	}
+	if r.Revision > 0 {
+		if err = p.loadDraft(ctx, &r); err != nil {
+			return r, state, err
+		}
+	}
+	return p.reviewState(ctx, r, state)
+}
+
+func (p *Publishing) loadDraft(ctx context.Context, r *WebsiteRevision) error {
+	vs, err := p.cfg.CMS.Content().ListVersions(ctx, r.Entry)
+	if err != nil {
+		return ErrWebsiteFailed
+	}
+	for _, v := range vs {
+		if v != nil && v.ContentID == r.Entry && v.Version == r.Revision {
+			r.Snapshot = v.Snapshot
+			return nil
+		}
+	}
+	return ErrWebsiteStale
+}
+
+func (p *Publishing) reviewState(ctx context.Context, r WebsiteRevision, state content.EditorialState) (WebsiteRevision, content.EditorialState, error) {
+	var err error
 	r.ApprovalRequired = p.cfg.Workflow.RequiresApproval(ctx, r)
 	if r.ApprovalRequired && r.Revision > 0 {
 		r.Pending, err = p.cfg.Workflow.Submitted(ctx, r)
@@ -220,34 +245,45 @@ func (b websitePanel) Write(ac admin.AdminContext, op, raw string, body map[stri
 		return nil, ErrWebsiteInvalid
 	}
 	if op == "new" {
-		// Creation returns an editor record. Check collection access before
-		// allocating an entry, then check the new identity again on refresh.
-		if !p.allowed(ctx, EntryRead, uuid.Nil) {
-			return nil, ErrWebsiteDenied
-		}
-		slug, _ := body["slug"].(string)
-		if !validWebsiteRoute(slug) || strings.Contains(slug, "/") {
-			return nil, ErrWebsiteInvalid
-		}
-		snap, e := editorSnapshot(ac, body, content.ContentVersionSnapshot{}, slug)
-		if e != nil {
-			return nil, e
-		}
-		if e = p.cfg.Workflow.Validate(ctx, op, WebsiteRevision{Type: b.typ, Slug: slug, Snapshot: snap}); e != nil {
-			return nil, ErrWebsiteDenied
-		}
-		req := content.CreateContentRequest{ContentTypeID: b.typ, Slug: slug, Status: "draft", EnvironmentKey: p.cfg.Publication.Scope.EnvironmentID.String(), CreatedBy: a.ID, UpdatedBy: a.ID, Metadata: snap.Metadata}
-		for _, t := range snap.Translations {
-			req.Translations = append(req.Translations, content.ContentTranslationInput{Locale: t.Locale, Title: t.Title, Content: t.Content, Summary: t.Summary})
-		}
-		entry, e := p.cfg.CMS.Content().Create(ctx, req)
-		if e != nil {
-			return nil, e
-		}
-		id = entry.ID
-		event.Entry = id.String()
-		return b.afterCommit(ac, id.String(), &event), nil
+		return b.createEntry(ac, a, body, &event)
 	}
+	return b.updateEntry(ac, a, op, raw, id, body, &event)
+}
+
+func (b websitePanel) createEntry(ac admin.AdminContext, a WebsitePrincipal, body map[string]any, event *WebsiteAudit) (map[string]any, error) {
+	p, ctx := b.p, ac.Context
+	// Creation returns an editor record. Check collection access before
+	// allocating an entry, then check the new identity again on refresh.
+	if !p.allowed(ctx, EntryRead, uuid.Nil) {
+		return nil, ErrWebsiteDenied
+	}
+	slug, ok := body["slug"].(string)
+	if !ok || !validWebsiteRoute(slug) || strings.Contains(slug, "/") {
+		return nil, ErrWebsiteInvalid
+	}
+	snap, e := editorSnapshot(ac, body, content.ContentVersionSnapshot{}, slug)
+	if e != nil {
+		return nil, e
+	}
+	if e = p.cfg.Workflow.Validate(ctx, "new", WebsiteRevision{Type: b.typ, Slug: slug, Snapshot: snap}); e != nil {
+		return nil, ErrWebsiteDenied
+	}
+	req := content.CreateContentRequest{ContentTypeID: b.typ, Slug: slug, Status: "draft", EnvironmentKey: p.cfg.Publication.Scope.EnvironmentID.String(), CreatedBy: a.ID, UpdatedBy: a.ID, Metadata: snap.Metadata}
+	for _, t := range snap.Translations {
+		req.Translations = append(req.Translations, content.ContentTranslationInput{Locale: t.Locale, Title: t.Title, Content: t.Content, Summary: t.Summary})
+	}
+	entry, e := p.cfg.CMS.Content().Create(ctx, req)
+	if e != nil {
+		return nil, e
+	}
+	id := entry.ID
+	event.Entry = id.String()
+	return b.afterCommit(ac, id.String(), event), nil
+
+}
+
+func (b websitePanel) updateEntry(ac admin.AdminContext, a WebsitePrincipal, op, raw string, id uuid.UUID, body map[string]any, event *WebsiteAudit) (map[string]any, error) {
+	p, ctx := b.p, ac.Context
 	r, state, e := p.revision(ctx, id)
 	if e != nil {
 		return nil, e
@@ -256,8 +292,8 @@ func (b websitePanel) Write(ac admin.AdminContext, op, raw string, body map[stri
 		return nil, ErrWebsiteDenied
 	}
 	event.Revision = r.Revision
-	expected, _ := body["expected"].(string)
-	if expected == "" || expected != r.Expected || toRevision(body["revision"]) != r.Revision {
+	expected, ok := body["expected"].(string)
+	if !ok || expected == "" || expected != r.Expected || toRevision(body["revision"]) != r.Revision {
 		return nil, ErrWebsiteStale
 	}
 	if op == "save" {
@@ -269,33 +305,39 @@ func (b websitePanel) Write(ac admin.AdminContext, op, raw string, body map[stri
 	if e = p.cfg.Workflow.Validate(ctx, op, r); e != nil {
 		return nil, ErrWebsiteDenied
 	}
+	if e = p.commitEntry(ctx, a, op, r, state, event); e != nil {
+		return nil, e
+	}
+	p.cfg.Workflow.Committed(ctx, op, r)
+	return b.afterCommit(ac, raw, event), nil
+}
+
+func (p *Publishing) commitEntry(ctx context.Context, a WebsitePrincipal, op string, r WebsiteRevision, state content.EditorialState, event *WebsiteAudit) error {
+	id := r.Entry
 	switch op {
 	case "save":
 		v, e := p.cfg.CMS.Content().CreateDraft(ctx, content.CreateContentDraftRequest{ContentID: id, Snapshot: r.Snapshot, BaseVersion: &state.DraftHead, CreatedBy: a.ID, UpdatedBy: a.ID})
 		if e != nil {
-			return nil, e
+			return e
 		}
 		event.Revision = v.Version
 	case "submit":
 		if !r.ApprovalRequired || r.Revision == 0 {
-			return nil, ErrWebsiteInvalid
+			return ErrWebsiteInvalid
 		}
-		if e = p.cfg.Workflow.Submit(ctx, r); e != nil {
-			return nil, e
-		}
+
+		return p.cfg.Workflow.Submit(ctx, r)
 	case "publish":
 		if r.Revision == 0 || r.ApprovalRequired && !r.Pending {
-			return nil, ErrWebsiteDenied
+			return ErrWebsiteDenied
 		}
-		_, e = p.editor.PublishIfCurrent(ctx, content.PublishContentDraftRequest{ContentID: id, Version: r.Revision, PublishedBy: a.ID}, state)
+		_, e := p.editor.PublishIfCurrent(ctx, content.PublishContentDraftRequest{ContentID: id, Version: r.Revision, PublishedBy: a.ID}, state)
+		return e
 	case "unpublish":
-		_, e = p.editor.WithdrawIfCurrent(ctx, id, a.ID, state)
+		_, e := p.editor.WithdrawIfCurrent(ctx, id, a.ID, state)
+		return e
 	}
-	if e != nil {
-		return nil, e
-	}
-	p.cfg.Workflow.Committed(ctx, op, r)
-	return b.afterCommit(ac, raw, &event), nil
+	return nil
 }
 
 // A committed write must not appear retryable because the subsequent
@@ -389,8 +431,9 @@ func (p *Publishing) EditorView(ctx context.Context, r WebsiteRevision, locale s
 		return v
 	}
 	v.CanPreview = !p.cfg.Types[r.Type].Supporting && r.Revision > 0 && p.allowed(ctx, WebsitePreview, r.Entry) && slices.Contains(p.cfg.Site.Locales, locale)
-	v.CanSubmit = r.Revision > 0 && r.Revision != r.Published && r.ApprovalRequired && !r.Pending && p.allowed(ctx, EntrySubmit, r.Entry)
-	v.CanPublish = r.Revision > 0 && r.Revision != r.Published && (!r.ApprovalRequired || r.Pending) && p.allowed(ctx, EntryPublish, r.Entry)
+	unpublished := r.Revision > 0 && r.Revision != r.Published
+	v.CanSubmit = unpublished && r.ApprovalRequired && !r.Pending && p.allowed(ctx, EntrySubmit, r.Entry)
+	v.CanPublish = unpublished && (!r.ApprovalRequired || r.Pending) && p.allowed(ctx, EntryPublish, r.Entry)
 	v.CanWithdraw = r.Published > 0 && p.allowed(ctx, EntryWithdraw, r.Entry)
 	if v.CanPreview {
 		v.PreviewURL = v.Root + PreviewPath + "/" + v.Entry + "/" + strconv.Itoa(v.Revision) + "/" + url.PathEscape(locale)
@@ -403,4 +446,22 @@ func toRevision(v any) int {
 		return -1
 	}
 	return n
+}
+
+func validPublicationConfig(c PublishingConfig) bool {
+	scope := c.Publication.Scope
+	if c.CMS == nil || c.Allow == nil || c.Principal == nil || c.Audit == nil || c.Workflow == nil || c.CheckWrite == nil || scope.EnvironmentID == uuid.Nil || scope.Project == nil || scope.Site != c.Site.Scope.Site || scope.Channel != c.Site.Scope.Channel || len(scope.ContentTypes) == 0 || !slices.Equal(c.Publication.Locales, c.Site.Locales) {
+		return false
+	}
+	return true
+}
+
+func validPublicationTypes(c PublishingConfig) bool {
+	for _, id := range c.Publication.Scope.ContentTypes {
+		b, ok := c.Types[id]
+		if !ok || id == uuid.Nil || (!b.Supporting && (b.Template == "" || b.Delivery.ID != id.String())) {
+			return false
+		}
+	}
+	return true
 }

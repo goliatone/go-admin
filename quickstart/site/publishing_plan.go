@@ -71,15 +71,26 @@ func (p *Publishing) planForAttempt(ctx context.Context, draft *WebsiteRevision,
 		return in, ErrWebsiteInvalid
 	}
 	if draft != nil {
-		if err := overlayDraft(ctx, req, snap, *draft, locale); err != nil {
+		if err = overlayDraft(ctx, req, snap, *draft, locale); err != nil {
 			return in, err
 		}
 	}
 	in = pub.BuildInput{Cutoff: snap.Cutoff, ExpiresAt: snap.ExpiresAt, Sitemap: true, Robots: true, Assets: slices.Clone(p.cfg.Assets), Redirects: p.cfg.Redirects, Retirements: p.cfg.Retirements}
+	if err = p.addPublishedFiles(ctx, req, snap, &in); err != nil {
+		return in, err
+	}
+	if err = p.prepareBuild(ctx, snap, &in, draft, receipt); err != nil {
+		return in, err
+	}
+	return in, p.validateAssets(&in, draft == nil)
+}
+
+func (p *Publishing) addPublishedFiles(ctx context.Context, req cms.PublicationRequest, snap *cms.PublishedSnapshot, in *pub.BuildInput) error {
+	sc := req.Scope
 	for id, data := range snap.Media {
 		a, ok := p.cfg.Media[id]
 		if !ok || a.SHA256 != pub.Digest(data) {
-			return in, ErrWebsiteInvalid
+			return ErrWebsiteInvalid
 		}
 		a.Data = data
 		in.Assets = append(in.Assets, a)
@@ -87,82 +98,123 @@ func (p *Publishing) planForAttempt(ctx context.Context, draft *WebsiteRevision,
 	paths := map[string]bool{}
 	for _, v := range snap.Entries {
 		if !slices.Contains(sc.ContentTypes, v.TypeID) || v.Revision < 1 || !slices.Contains(req.Locales, v.Locale) || v.ResolvedLocale != v.Locale && !slices.Contains(req.Fallbacks[v.Locale], v.ResolvedLocale) {
-			return in, ErrWebsiteInvalid
+			return ErrWebsiteInvalid
 		}
 		typ := p.cfg.Types[v.TypeID]
 		if typ.Supporting {
 			continue
 		}
-		var data map[string]any
-		if json.Unmarshal(v.Data, &data) != nil || data == nil {
-			return in, ErrWebsiteInvalid
+
+		target, err := p.publishedTarget(ctx, v, typ, sc.Channel)
+		if err != nil || paths[target.Path] {
+			return ErrWebsiteInvalid
 		}
-		raw, _ := data["path"].(string)
-		slug, _ := data["slug"].(string)
-		if raw != "" && (!strings.HasPrefix(raw, "/") || !validWebsiteRoute(raw)) || raw == "" && (!validWebsiteRoute(slug) || strings.Contains(slug, "/")) {
-			return in, ErrWebsiteInvalid
-		}
-		if raw == "/" && !typ.Home {
-			return in, ErrWebsiteInvalid
-		}
-		record := admin.CMSContent{ID: v.ID.String(), Slug: slug, Locale: v.Locale, ResolvedLocale: v.ResolvedLocale, ContentTypeSlug: typ.Delivery.Slug, Data: map[string]any{"path": raw}}
-		result, e := ResolveContentDeliveryPath(ctx, ContentDeliveryPathInput{SiteConfig: p.cfg.Delivery, Content: record, ContentType: typ.Delivery, Locale: v.Locale, ContentChannel: sc.Channel, IncludeLocale: true})
-		route := result.PublicPath
-		if e != nil || !result.PublicRoutable || !validWebsiteRoute(route) || !strings.HasPrefix(route, "/") || result.CanonicalPath == "/" && !typ.Home || paths[route] {
-			return in, ErrWebsiteInvalid
-		}
-		base, _ := url.Parse(p.cfg.Site.Scope.BaseURL)
-		full := base.Path + route
-		if _, found := p.cfg.Site.HostRoutes[full]; found {
-			return in, ErrWebsiteInvalid
-		}
-		for _, prefix := range p.cfg.Site.Reserved {
-			if full == prefix || strings.HasPrefix(full, prefix+"/") {
-				return in, ErrWebsiteInvalid
-			}
-		}
-		paths[route] = true
-		data["resolved_locale"] = v.ResolvedLocale
-		view, e := json.Marshal(data)
-		if e != nil {
-			return in, ErrWebsiteInvalid
-		}
-		in.Targets = append(in.Targets, generator.PlanTarget{Key: fmt.Sprintf("%s/%s", v.ID, v.Locale), Path: route, Locale: v.Locale, Template: typ.Template, Indexable: true, View: view})
+		paths[target.Path] = true
+		in.Targets = append(in.Targets, target)
 	}
+	return nil
+}
+
+func (p *Publishing) publishedTarget(ctx context.Context, v cms.PublishedValue, typ WebsiteType, channel string) (generator.PlanTarget, error) {
+	var empty generator.PlanTarget
+	var data map[string]any
+	if json.Unmarshal(v.Data, &data) != nil || data == nil {
+		return empty, ErrWebsiteInvalid
+	}
+
+	raw, slug, err := publicationPath(data, typ.Home)
+	if err != nil {
+		return empty, err
+	}
+	record := admin.CMSContent{ID: v.ID.String(), Slug: slug, Locale: v.Locale, ResolvedLocale: v.ResolvedLocale, ContentTypeSlug: typ.Delivery.Slug, Data: map[string]any{"path": raw}}
+	result, e := ResolveContentDeliveryPath(ctx, ContentDeliveryPathInput{SiteConfig: p.cfg.Delivery, Content: record, ContentType: typ.Delivery, Locale: v.Locale, ContentChannel: channel, IncludeLocale: true})
+	route := result.PublicPath
+	if e != nil || !result.PublicRoutable || !validWebsiteRoute(route) || !strings.HasPrefix(route, "/") || result.CanonicalPath == "/" && !typ.Home || p.reservedPath(route) {
+		return empty, ErrWebsiteInvalid
+	}
+	data["resolved_locale"] = v.ResolvedLocale
+	view, e := json.Marshal(data)
+	if e != nil {
+		return empty, ErrWebsiteInvalid
+	}
+	return generator.PlanTarget{Key: fmt.Sprintf("%s/%s", v.ID, v.Locale), Path: route, Locale: v.Locale, Template: typ.Template, Indexable: true, View: view}, nil
+}
+
+func publicationPath(data map[string]any, home bool) (string, string, error) {
+	raw, ok := data["path"].(string)
+	if !ok {
+		raw = ""
+	}
+	slug, ok := data["slug"].(string)
+	if !ok {
+		slug = ""
+	}
+	if raw != "" && (!strings.HasPrefix(raw, "/") || !validWebsiteRoute(raw)) || raw == "" && (!validWebsiteRoute(slug) || strings.Contains(slug, "/")) {
+		return "", "", ErrWebsiteInvalid
+	}
+	if raw == "/" && !home {
+		return "", "", ErrWebsiteInvalid
+	}
+
+	return raw, slug, nil
+}
+
+func (p *Publishing) reservedPath(route string) bool {
+	base, err := url.Parse(p.cfg.Site.Scope.BaseURL)
+	if err != nil {
+		return true
+	}
+	full := base.Path + route
+	if _, found := p.cfg.Site.HostRoutes[full]; found {
+		return true
+	}
+	for _, prefix := range p.cfg.Site.Reserved {
+		if full == prefix || strings.HasPrefix(full, prefix+"/") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (p *Publishing) prepareBuild(ctx context.Context, snap *cms.PublishedSnapshot, in *pub.BuildInput, draft *WebsiteRevision, receipt *websiteReceipt) error {
 	if draft != nil && p.cfg.PreparePreview != nil {
-		if err := p.cfg.PreparePreview(ctx, snap, &in, *draft); err != nil {
-			return in, websiteError(err)
+		if err := p.cfg.PreparePreview(ctx, snap, in, *draft); err != nil {
+			return websiteError(err)
 		}
-	} else {
-		if p.cfg.PrepareWithReport != nil {
-			var report map[string]string
-			report, err = p.cfg.PrepareWithReport(ctx, snap, &in)
-			if err == nil && receipt != nil {
-				receipt.Inventory = report
-			}
-		} else if p.cfg.Prepare != nil {
-			err = p.cfg.Prepare(ctx, snap, &in)
-		}
-		if e := err; e != nil {
-			if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
-				return in, e
-			}
-			return in, ErrWebsiteInvalid
-		}
+		return nil
 	}
-	if draft != nil {
+	var err error
+	if p.cfg.PrepareWithReport != nil {
+		var report map[string]string
+		report, err = p.cfg.PrepareWithReport(ctx, snap, in)
+		if err == nil && receipt != nil {
+			receipt.Inventory = report
+		}
+	} else if p.cfg.Prepare != nil {
+		err = p.cfg.Prepare(ctx, snap, in)
+	}
+
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return ErrWebsiteInvalid
+}
+
+func (p *Publishing) validateAssets(in *pub.BuildInput, public bool) error {
+	if !public {
 		in.Assets = slices.DeleteFunc(in.Assets, func(a pub.Asset) bool { return a.MediaType == "text/javascript" })
 	}
 	for _, a := range slices.Concat(in.Assets, in.HostFiles) {
 		// Only allow immutable, host-pinned scripts in public builds.
-		script := draft == nil && a.MediaType == "text/javascript" && a.Immutable && strings.HasSuffix(a.Path, ".js") && slices.ContainsFunc(p.cfg.Assets, func(pin pub.Asset) bool {
+		script := public && a.MediaType == "text/javascript" && a.Immutable && strings.HasSuffix(a.Path, ".js") && slices.ContainsFunc(p.cfg.Assets, func(pin pub.Asset) bool {
 			return pin.Path == a.Path && pin.SHA256 == a.SHA256 && pin.MediaType == a.MediaType
 		})
 		if (!script && !safeWebsiteMedia(a.MediaType)) || !validWebsiteRoute(a.Path) || a.SHA256 != pub.Digest(a.Data) || strings.HasPrefix(a.Path, "/") {
-			return in, ErrWebsiteInvalid
+			return ErrWebsiteInvalid
 		}
 	}
-	return in, nil
+	return nil
 }
 
 // ExportPublished loads only media referenced by published values. Resolve
@@ -206,13 +258,9 @@ func overlayDraft(ctx context.Context, req cms.PublicationRequest, s *cms.Publis
 				return ErrWebsiteInvalid
 			}
 			for name, ref := range view.Links {
-				found := false
-				for _, value := range slices.Concat(s.Entries, s.Dependencies) {
-					if ref.Kind == value.Kind && ref.ID == value.ID && value.Locale == locale {
-						found = true
-						break
-					}
-				}
+				found := slices.ContainsFunc(slices.Concat(s.Entries, s.Dependencies), func(value cms.PublishedValue) bool {
+					return ref.Kind == value.Kind && ref.ID == value.ID && value.Locale == locale
+				})
 				if ref.Kind == "media" {
 					found, e = previewMedia(ctx, req, s, ref)
 					if e != nil {
