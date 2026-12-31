@@ -8,7 +8,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/goliatone/go-admin v0.149.0
 	github.com/goliatone/go-admin/quickstart v0.149.0
-	github.com/goliatone/go-auth v0.47.0
+	github.com/goliatone/go-auth v0.49.0
 	github.com/goliatone/go-cms v0.63.0
 	github.com/goliatone/go-command v0.27.1
 	github.com/goliatone/go-config v0.15.1
@@ -109,7 +109,7 @@ require (
 	github.com/gofiber/template/v2 v2.1.4 // indirect
 	github.com/gofiber/utils v1.2.0 // indirect
 	github.com/gofiber/utils/v2 v2.6.2 // indirect
-	github.com/goliatone/go-auth/adapters/featuregate v0.47.0 // indirect
+	github.com/goliatone/go-auth/adapters/featuregate v0.49.0 // indirect
 	github.com/goliatone/go-cache v0.3.1 // indirect
 	github.com/goliatone/go-composite-fs v0.3.0 // indirect
 	github.com/goliatone/go-crud/gql v0.28.0 // indirect
