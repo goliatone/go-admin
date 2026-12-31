@@ -156,7 +156,10 @@ func TestDashboardInboxRequiresPermissionAndCountsBeyondPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := payload.value.(NotificationsWidgetPayload)
+	got, valid := payload.value.(NotificationsWidgetPayload)
+	if !valid {
+		t.Fatalf("unexpected notifications payload %T", payload.value)
+	}
 	if len(got.Notifications) != 1 || got.Unread != 3 {
 		t.Fatalf("preview %+v", got)
 	}

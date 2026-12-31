@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 
@@ -186,29 +187,7 @@ func (b *preferencesStoreBridge) Resolve(ctx context.Context, input optionsadapt
 	// path adapter. Ordinary filtered preference reads keep their own filters.
 	cache := preferenceReadsFromContext(ctx)
 	if cache != nil && len(levels) == 1 && (b.exactFlags || (in.Scope == (PreferenceScope{}) && len(in.Keys) == 0 && levels[0] == PreferenceLevelSystem)) {
-		layer := flagLayerKey{b, levels[0], in.Scope}
-		value, _ := cache.flagLayers.LoadOrStore(layer, &flagLayerRead{})
-		read := value.(*flagLayerRead)
-		in.Keys = nil
-		read.once.Do(func() {
-			snapshot, err := b.store.Resolve(ctx, in)
-			if err != nil {
-				read.err = err
-				cache.flagLayers.CompareAndDelete(layer, read)
-				return
-			}
-			read.effective = primitives.CloneAnyMapDeep(snapshot.Effective)
-		})
-		effective := read.effective
-		if len(input.Keys) > 0 {
-			effective = make(map[string]any, len(input.Keys))
-			for _, key := range input.Keys {
-				if value, ok := read.effective[key]; ok {
-					effective[key] = value
-				}
-			}
-		}
-		return optionsadapter.PreferencesSnapshot{Effective: primitives.CloneAnyMapDeep(effective)}, read.err
+		return b.resolveFlagLayer(ctx, cache, in)
 	}
 	snapshot, err := b.store.Resolve(ctx, in)
 	if err != nil {
@@ -255,3 +234,33 @@ func fromUpstreamScope(scope optionsadapter.PreferenceScope) PreferenceScope {
 
 var _ optionsadapter.PreferencesStore = (*preferencesStoreBridge)(nil)
 var _ state.Store[map[string]any] = (*PreferencesStoreAdapter)(nil)
+
+func (b *preferencesStoreBridge) resolveFlagLayer(ctx context.Context, cache *preferenceReads, in PreferencesResolveInput) (optionsadapter.PreferencesSnapshot, error) {
+	keys := in.Keys
+	layer := flagLayerKey{b, in.Levels[0], in.Scope}
+	value, _ := cache.flagLayers.LoadOrStore(layer, &flagLayerRead{})
+	read, ok := value.(*flagLayerRead)
+	if !ok || read == nil {
+		return optionsadapter.PreferencesSnapshot{}, errors.New("invalid request flag cache entry")
+	}
+	in.Keys = nil
+	read.once.Do(func() {
+		snapshot, err := b.store.Resolve(ctx, in)
+		if err != nil {
+			read.err = err
+			cache.flagLayers.CompareAndDelete(layer, read)
+			return
+		}
+		read.effective = primitives.CloneAnyMapDeep(snapshot.Effective)
+	})
+	effective := read.effective
+	if len(keys) > 0 {
+		effective = make(map[string]any, len(keys))
+		for _, key := range keys {
+			if value, ok := read.effective[key]; ok {
+				effective[key] = value
+			}
+		}
+	}
+	return optionsadapter.PreferencesSnapshot{Effective: primitives.CloneAnyMapDeep(effective)}, read.err
+}

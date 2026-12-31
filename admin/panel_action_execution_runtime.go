@@ -92,10 +92,7 @@ func (p *Panel) RunBulkAction(ctx AdminContext, name string, payload map[string]
 			"action": name,
 		}))
 	}
-	selection := dedupeStrings(append([]string{}, ids...))
-	if len(selection) == 0 {
-		selection = parseCommandIDs(payload, "", "")
-	}
+	selection := bulkSelection(payload, ids)
 	requiresSelection := isBuiltInBulkDeleteAction(action.Name) || action.CommandName == "" || p.commandBus == nil
 	if len(selection) == 0 && requiresSelection {
 		return p.bulkActionFailure(ctx, name, ActionScopeBulk, "selection", selection, invalidSelectionDomainError("bulk action requires at least one selected record", map[string]any{
@@ -224,4 +221,12 @@ func isBuiltInBulkDeleteAction(name string) bool {
 	default:
 		return false
 	}
+}
+
+func bulkSelection(payload map[string]any, ids []string) []string {
+	selection := dedupeStrings(append([]string{}, ids...))
+	if len(selection) == 0 {
+		selection = parseCommandIDs(payload, "", "")
+	}
+	return selection
 }

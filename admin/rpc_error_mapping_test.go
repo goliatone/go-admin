@@ -60,7 +60,7 @@ func TestDefaultRPCErrorMapper(t *testing.T) {
 					require.ErrorAs(t, err, &settings)
 					assert.Equal(t, tc.err, settings)
 				} else {
-					assert.ErrorIs(t, err, tc.err)
+					require.ErrorIs(t, err, tc.err)
 				}
 				assert.Equal(t, "private-sentinel", private["token"])
 			})
@@ -73,16 +73,16 @@ type rpcInspectionPanic struct{}
 func (rpcInspectionPanic) Error() string { panic("private-sentinel") }
 
 func TestDefaultRPCErrorMapperBoundary(t *testing.T) {
-	assert.Nil(t, DefaultRPCErrorMapper(nil, nil))
+	assert.Nil(t, DefaultRPCErrorMapper(t.Context(), nil))
 	var typedNil *gerrors.Error
 	for _, err := range []error{typedNil, fmt.Errorf("private-sentinel: %w", typedNil), rpcInspectionPanic{}} {
-		out := DefaultRPCErrorMapper(nil, err)
+		out := DefaultRPCErrorMapper(t.Context(), err)
 		require.NotNil(t, out)
 		assert.Equal(t, cmdrpc.CodeInternal, out.Code)
 		assert.NotContains(t, out.Message, "private-sentinel")
 	}
 	err := errors.Join(NewDomainError(TextCodeConflict, "private-sentinel", nil), context.Canceled)
-	assert.Equal(t, cmdrpc.CodeCanceled, DefaultRPCErrorMapper(nil, err).Code)
+	assert.Equal(t, cmdrpc.CodeCanceled, DefaultRPCErrorMapper(t.Context(), err).Code)
 	// The request context alone cannot turn a definite rejection into an unknown outcome.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -124,6 +124,6 @@ func TestDefaultRPCErrorMapperCanonicalPrecedence(t *testing.T) {
 	}
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 		err := gerrors.Wrap(cause, gerrors.CategoryExternal, "private-sentinel").WithTextCode(cmdrpc.CodeOutcomeUnknown)
-		assert.Equal(t, cmdrpc.DefaultErrorMapper(nil, err), DefaultRPCErrorMapper(nil, err))
+		assert.Equal(t, cmdrpc.DefaultErrorMapper(t.Context(), err), DefaultRPCErrorMapper(t.Context(), err))
 	}
 }

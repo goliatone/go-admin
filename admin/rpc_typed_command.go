@@ -151,9 +151,9 @@ func rejectRPCAuthorityJSON(raw json.RawMessage) error {
 		switch delim {
 		case '{':
 			for decoder.More() {
-				key, err := decoder.Token()
-				if err != nil {
-					return err
+				key, keyErr := decoder.Token()
+				if keyErr != nil {
+					return keyErr
 				}
 				name, ok := key.(string)
 				if !ok {
@@ -162,13 +162,13 @@ func rejectRPCAuthorityJSON(raw json.RawMessage) error {
 				if isReservedRPCMetadataKey(name) {
 					return fmt.Errorf("reserved authority field %q", name)
 				}
-				if err := visit(depth + 1); err != nil {
+				if err = visit(depth + 1); err != nil {
 					return err
 				}
 			}
 		case '[':
 			for decoder.More() {
-				if err := visit(depth + 1); err != nil {
+				if err = visit(depth + 1); err != nil {
 					return err
 				}
 			}
@@ -212,30 +212,10 @@ func RegisterSetTypedRPCCommand[T, I, R any](set *CommandRegistrationSet, bindin
 			return DispatchOutcome{}, err
 		}
 		if binding.schema.Result == nil || opts.Mode != command.ExecutionModeInline {
-			out, err := runtime.Dispatch(ctx, command.HandlerKindCommand, message, opts)
-			return DispatchOutcome{Receipt: out.Receipt}, err
+			out, dispatchErr := runtime.Dispatch(ctx, command.HandlerKindCommand, message, opts)
+			return DispatchOutcome{Receipt: out.Receipt}, dispatchErr
 		}
-		result := command.NewResult[R]()
-		out, err := runtime.Dispatch(command.ContextWithResult(ctx, result), command.HandlerKindCommand, message, opts)
-		if err != nil {
-			return DispatchOutcome{Receipt: out.Receipt}, err
-		}
-		if out.ResultPresent {
-			if err := result.StoreDynamic(out.Result); err != nil {
-				return DispatchOutcome{Receipt: out.Receipt}, err
-			}
-		}
-		value, stored := result.Load()
-		if !stored {
-			return DispatchOutcome{Receipt: out.Receipt}, serviceUnavailableDomainError("command result was not stored", map[string]any{"command_name": name})
-		}
-		if err := result.Error(); err != nil {
-			return DispatchOutcome{Receipt: out.Receipt}, err
-		}
-		if err := binding.ValidateResult(value); err != nil {
-			return DispatchOutcome{Receipt: out.Receipt}, err
-		}
-		return DispatchOutcome{Receipt: out.Receipt, Result: value}, nil
+		return binding.dispatchResult(ctx, message, opts, runtime)
 	}
 	builder := func(ctx context.Context, payload map[string]any, ids []string) (T, error) {
 		raw, err := json.Marshal(payload)
@@ -311,7 +291,9 @@ func (r *rpcDispatchCarrier) UnmarshalJSON(data []byte) error {
 	if err := decoder.Decode(&r.Data.Payload); err != nil {
 		return err
 	}
-	r.Data.Payload = rpcPolicyNumbers(r.Data.Payload).(map[string]any)
+	for key, value := range r.Data.Payload {
+		r.Data.Payload[key] = rpcPolicyNumbers(value)
+	}
 	return nil
 }
 
@@ -340,7 +322,11 @@ func uniqueRPCJSONField(raw json.RawMessage, field string) (json.RawMessage, err
 		if err := decoder.Decode(&member); err != nil {
 			return nil, err
 		}
-		if strings.EqualFold(key.(string), field) {
+		name, ok := key.(string)
+		if !ok {
+			return nil, fmt.Errorf("invalid RPC object key")
+		}
+		if strings.EqualFold(name, field) {
 			if found {
 				return nil, fmt.Errorf("repeated RPC %q member", field)
 			}
@@ -399,4 +385,28 @@ func (e *typedDispatchEndpoint) ValidateEndpoint() []cmdrpc.ValidationIssue {
 		result.Issues = append(result.Issues, cmdrpc.ValidationIssue{Method: RPCMethodCommandDispatch, Code: cmdrpc.IssueHandlerRequired, Status: cmdrpc.ValidationInvalid, Message: "admin command bus required"})
 	}
 	return result.Issues
+}
+
+func (binding *RPCCommandBinding[I, R]) dispatchResult(ctx context.Context, message any, opts command.DispatchOptions, runtime *dispatcher.Runtime) (DispatchOutcome, error) {
+	result := command.NewResult[R]()
+	out, err := runtime.Dispatch(command.ContextWithResult(ctx, result), command.HandlerKindCommand, message, opts)
+	if err != nil {
+		return DispatchOutcome{Receipt: out.Receipt}, err
+	}
+	if out.ResultPresent {
+		if err := result.StoreDynamic(out.Result); err != nil {
+			return DispatchOutcome{Receipt: out.Receipt}, err
+		}
+	}
+	value, stored := result.Load()
+	if !stored {
+		return DispatchOutcome{Receipt: out.Receipt}, serviceUnavailableDomainError("command result was not stored", map[string]any{"command_name": binding.declaration.ID})
+	}
+	if err := result.Error(); err != nil {
+		return DispatchOutcome{Receipt: out.Receipt}, err
+	}
+	if err := binding.ValidateResult(value); err != nil {
+		return DispatchOutcome{Receipt: out.Receipt}, err
+	}
+	return DispatchOutcome{Receipt: out.Receipt, Result: value}, nil
 }

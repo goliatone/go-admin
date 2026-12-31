@@ -520,7 +520,10 @@ func preferenceReadsFromContext(ctx context.Context) *preferenceReads {
 	if ctx == nil {
 		return nil
 	}
-	cache, _ := ctx.Value(preferenceReadsKey{}).(*preferenceReads)
+	cache, ok := ctx.Value(preferenceReadsKey{}).(*preferenceReads)
+	if !ok {
+		return nil
+	}
 	return cache
 }
 
@@ -546,12 +549,18 @@ func invalidatePreferenceReads(ctx context.Context) {
 func (s *PreferencesService) ThemeSelectorForUser(ctx context.Context, userID string) ThemeSelector {
 	cache := preferenceReadsFromContext(ctx)
 	if cache == nil {
-		prefs, _ := s.Get(ctx, userID)
+		prefs, err := s.Get(ctx, userID)
+		if err != nil {
+			return ThemeSelector{}
+		}
 		return ThemeSelector{Name: prefs.Theme, Variant: prefs.ThemeVariant}
 	}
 	key := preferenceReadKey{s, mergePreferenceScope(ctx, PreferenceScope{UserID: userID})}
 	value, _ := cache.themeSelectors.LoadOrStore(key, &themeRead{})
-	read := value.(*themeRead)
+	read, ok := value.(*themeRead)
+	if !ok || read == nil {
+		return ThemeSelector{}
+	}
 	read.once.Do(func() {
 		prefs, err := s.Get(ctx, userID)
 		if err != nil {

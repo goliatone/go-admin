@@ -160,6 +160,20 @@ func dashboardDiagnosticsRoute(ctx BootCtx, binding DashboardBinding, responder 
 }
 
 func dashboardLocale(ctx BootCtx, responder Responder, c router.Context) (string, bool) {
+	if err := requireDashboard(ctx, c); err != nil {
+		if responder != nil {
+			_ = responder.WriteError(c, err) //nolint:errcheck // legacy best-effort call intentionally does not affect the primary result.
+		}
+		return "", false
+	}
+	locale := c.Query("locale")
+	if locale == "" {
+		locale = ctx.DefaultLocale()
+	}
+	return locale, true
+}
+
+func requireDashboard(ctx BootCtx, c router.Context) error {
 	if gates := ctx.Gates(); gates != nil {
 		var err error
 		if scoped, ok := gates.(interface {
@@ -169,16 +183,7 @@ func dashboardLocale(ctx BootCtx, responder Responder, c router.Context) (string
 		} else {
 			err = gates.Require(FeatureDashboard)
 		}
-		if err != nil {
-			if responder != nil {
-				_ = responder.WriteError(c, err) //nolint:errcheck // legacy best-effort call intentionally does not affect the primary result.
-			}
-			return "", false
-		}
+		return err
 	}
-	locale := c.Query("locale")
-	if locale == "" {
-		locale = ctx.DefaultLocale()
-	}
-	return locale, true
+	return nil
 }

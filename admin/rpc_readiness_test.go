@@ -48,7 +48,11 @@ func TestRPCReadinessIntendedExposureAndDoctor(t *testing.T) {
 	var doctorReport RPCExposureReport
 	for _, check := range adm.DoctorChecks() {
 		if check.ID == "rpc_exposure" {
-			doctorReport = check.Run(context.Background(), adm).Metadata["report"].(RPCExposureReport)
+			var ok bool
+			doctorReport, ok = check.Run(t.Context(), adm).Metadata["report"].(RPCExposureReport)
+			if !ok {
+				t.Fatal("missing exposure report")
+			}
 		}
 	}
 	if !reflect.DeepEqual(report, doctorReport) {

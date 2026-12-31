@@ -16,10 +16,10 @@ import (
 
 type typedRPCCount int64
 type typedRPCNested struct {
-	DisplayName string `json:"displayName"`
+	DisplayName string `json:"displayName"` //nolint:tagliatelle // Exercise the original camelCase RPC payload before policy normalization.
 }
 type typedRPCInput struct {
-	DryRun bool           `json:"dryRun"`
+	DryRun bool           `json:"dryRun"` //nolint:tagliatelle // Exercise the original camelCase RPC payload before policy normalization.
 	Nested typedRPCNested `json:"nested"`
 	Count  typedRPCCount  `json:"count"`
 	Wide   uint64         `json:"wide,string"`
@@ -94,7 +94,9 @@ func TestTypedRPCOriginalInputAndCanonicalCallers(t *testing.T) {
 	a.rpcCommandPolicyHook = func(_ context.Context, input RPCCommandPolicyInput) error {
 		require.Equal(t, true, input.Payload["dry_run"])
 		require.IsType(t, float64(0), input.Payload["count"])
-		input.Payload["nested"].(map[string]any)["displayName"] = "policy-mutation"
+		nested, ok := input.Payload["nested"].(map[string]any)
+		require.True(t, ok)
+		nested["displayName"] = "policy-mutation"
 		return nil
 	}
 	out, err := invokeTypedRPC(t, a, `{"data":{"command_id":"typed.test","name":"ignored","ids":["selection"],"payload":{"dryRun":true,"nested":{"displayName":"original"},"count":9007199254740991,"wide":"18446744073709551615","unknown":"ignored"}}}`)
@@ -132,7 +134,7 @@ func TestTypedRPCRejectsInvalidInputBeforeExecution(t *testing.T) {
 }
 func TestTypedRPCBindingDeclarationAndEgress(t *testing.T) {
 	type authority struct {
-		Actor string `json:"actorId"`
+		Actor string `json:"actorId"` //nolint:tagliatelle // Exercise the original camelCase RPC payload before policy normalization.
 	}
 	opts := cmdrpc.ExportOptions{Overrides: map[reflect.Type]cmdrpc.WireSchema{reflect.TypeFor[any](): {Kind: "json"}}, Bounds: map[reflect.Type]cmdrpc.IntegerBounds{reflect.TypeFor[time.Duration](): {Maximum: cmdrpc.MaxSafeInteger}}, Commands: []cmdrpc.CommandContract{cmdrpc.CommandContractFor[authority, string]("bad")}}
 	_, err := ExportRPCContracts(opts)
@@ -282,7 +284,9 @@ func TestTypedRPCRepeatedDTOFieldsAndLegacyWrappersRemainCompatible(t *testing.T
 	req, err := a.RPCServer().NewRequestForMethod(RPCMethodCommandDispatch)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal([]byte(body), req))
-	require.Equal(t, canonical, req.(*rpcDispatchCarrier).RequestEnvelope)
+	carrier, ok := req.(*rpcDispatchCarrier)
+	require.True(t, ok)
+	require.Equal(t, canonical, carrier.RequestEnvelope)
 }
 
 func TestTypedRPCNestedCanonicalInvocationIsolation(t *testing.T) {
@@ -305,8 +309,8 @@ func TestTypedRPCNestedCanonicalInvocationIsolation(t *testing.T) {
 					if pointer {
 						payload = &req
 					}
-					_, err := a.RPCServer().Invoke(ctx, RPCMethodCommandDispatch, payload)
-					require.NoError(t, err)
+					_, invokeErr := a.RPCServer().Invoke(ctx, RPCMethodCommandDispatch, payload)
+					require.NoError(t, invokeErr)
 				}
 				require.NoError(t, RegisterSetTypedRPCCommand(set, typedRPCBinding(t), func(ctx context.Context, input typedRPCInput, ids []string) (typedRPCMessage, error) {
 					if origin == "builder" && len(ids) > 0 && ids[0] == "outer" {

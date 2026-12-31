@@ -51,6 +51,10 @@ func DefaultRPCErrorMapper(ctx context.Context, err error) (public *cmdrpc.Error
 	if public.Code != cmdrpc.CodeInternal {
 		return public
 	}
+	return rpcStatusError(ctx, status, public)
+}
+
+func rpcStatusError(ctx context.Context, status int, public *cmdrpc.Error) *cmdrpc.Error {
 	// Some admin classifications (including service unavailability and Fiber
 	// routing errors) carry their meaning in the existing presenter status.
 	// This selects an RPC code only; rpcfiber still owns the HTTP status.

@@ -510,16 +510,17 @@ func (b *CommandBus) dispatchByNameWithRawOutcome(ctx context.Context, name stri
 	ctx = command.ContextWithDispatchOptions(ctx, effective)
 
 	if ownedFactory.generation != nil {
-		if ownedFactory.declaration.rawDispatch != nil {
-			if raw == nil {
-				raw, err = json.Marshal(original)
-				if err != nil {
-					return DispatchOutcome{}, err
-				}
-			}
-			return ownedFactory.declaration.rawDispatch(ctx, raw, ids, effective, ownedFactory.generation.runtime)
+		declaration := ownedFactory.declaration
+		if declaration.rawDispatch == nil {
+			return declaration.dispatch(ctx, payload, ids, effective, ownedFactory.generation.runtime)
 		}
-		return ownedFactory.declaration.dispatch(ctx, payload, ids, effective, ownedFactory.generation.runtime)
+		if raw == nil {
+			raw, err = json.Marshal(original)
+			if err != nil {
+				return DispatchOutcome{}, err
+			}
+		}
+		return declaration.rawDispatch(ctx, raw, ids, effective, ownedFactory.generation.runtime)
 	}
 	if resultDispatch != nil {
 		receipt, result, err := resultDispatch(ctx, payload, ids, effective)

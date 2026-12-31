@@ -1324,7 +1324,11 @@ func TestActivityWidgetUsesProtectedFeed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entries := payload.value.(ActivityFeedWidgetPayload).Entries
+		feedPayload, valid := payload.value.(ActivityFeedWidgetPayload)
+		if !valid {
+			t.Fatalf("unexpected feed payload %T", payload.value)
+		}
+		entries := feedPayload.Entries
 		if len(entries) != 1 || entries[0].Action != want {
 			t.Fatalf("wanted %s, got %+v", want, entries)
 		}
