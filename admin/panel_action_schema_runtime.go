@@ -547,8 +547,10 @@ func buildFormSchema(fields []Field) map[string]any {
 	return schema
 }
 
+// mergeFormSchemaWithFields works on a full copy. All requests share the stored
+// schema, and each of them goes on to change its own, down to single properties.
 func mergeFormSchemaWithFields(schema map[string]any, fields []Field) map[string]any {
-	out := primitives.CloneAnyMap(schema)
+	out := deepCloneAnyMap(schema)
 	if out == nil {
 		return buildFormSchema(fields)
 	}

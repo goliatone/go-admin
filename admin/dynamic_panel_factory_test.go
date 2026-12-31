@@ -2,7 +2,9 @@ package admin
 
 import (
 	"context"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -65,6 +67,44 @@ func TestDynamicPanelFactoryCreatesPageAndPostPanelsFromActiveContentTypes(t *te
 	}
 	if pagesBreadcrumbs.ShowCurrentOnDetail {
 		t.Fatalf("expected pages detail breadcrumbs to omit current record by default, got %+v", pagesBreadcrumbs)
+	}
+}
+
+// Requests share the schema of the content type. Preparing one response must not
+// change it: the runtime stops the whole server when two requests write to the
+// same map.
+func TestDynamicPanelSchemaLeavesContentTypeUnchangedInParallel(t *testing.T) {
+	stored := func() map[string]any {
+		return map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"title": map[string]any{"type": "string"},
+				"cover": map[string]any{"type": "string", "x-formgen": map[string]any{"widget": "media-picker"}},
+			},
+		}
+	}
+	adm := mustNewAdmin(t, Config{BasePath: "/admin", DefaultLocale: "en"}, Dependencies{
+		FeatureGate: featureGateFromKeys(FeatureMedia),
+	})
+	contentType := CMSContentType{Name: "Note", Slug: "note", Status: "active", Schema: stored()}
+	panel, err := NewDynamicPanelFactory(adm).CreatePanelFromContentType(context.Background(), &contentType)
+	if err != nil {
+		t.Fatalf("create panel failed: %v", err)
+	}
+
+	var requests sync.WaitGroup
+	for range 8 {
+		requests.Go(func() {
+			for range 100 {
+				schema := panel.Schema()
+				adm.decorateSchema(&schema, panel.name)
+			}
+		})
+	}
+	requests.Wait()
+
+	if !reflect.DeepEqual(contentType.Schema, stored()) {
+		t.Fatalf("expected the content type schema to stay unchanged, got %#v", contentType.Schema)
 	}
 }
 
