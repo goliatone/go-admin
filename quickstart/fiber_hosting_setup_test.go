@@ -39,7 +39,7 @@ func checkHostingSetupFailure[T any](t *testing.T, adapter router.Server[T]) {
 	if run != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("pre-canceled setup failure: %v", err)
 	}
-	if adapter.Router().(router.RegistrationInspector).RegistrationSnapshot().State != router.RegistrationCollecting {
+	if requireTestValue[router.RegistrationInspector](t, adapter.Router(), "router.RegistrationInspector").RegistrationSnapshot().State != router.RegistrationCollecting {
 		t.Fatal("setup failure initialized adapter")
 	}
 	for _, f := range []func(){server.Init, func() { server.WrappedRouter() }} {

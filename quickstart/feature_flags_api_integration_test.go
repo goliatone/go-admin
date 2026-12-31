@@ -52,14 +52,14 @@ func TestFeatureFlagsAPIListAndMutate(t *testing.T) {
 		t.Fatalf("expected users.signup flag in list")
 	}
 
-	parent := httptest.NewRequest("POST", "/admin/api/feature-flags", strings.NewReader(`{"key":"users","enabled":true,"scope":"system"}`))
+	parent := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/api/feature-flags", strings.NewReader(`{"key":"users","enabled":true,"scope":"system"}`))
 	parent.Header.Set("Content-Type", "application/json")
 	parentResp, err := server.WrappedRouter().Test(parent)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeResponseBody(t, parentResp)
-	if parentResp.StatusCode != 200 {
+	if parentResp.StatusCode != http.StatusOK {
 		t.Fatal(parentResp.StatusCode)
 	}
 	postBody := `{"key":"users.signup","enabled":false,"scope":"system"}`
@@ -143,22 +143,22 @@ func TestFeatureFlagsPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := router.NewFiberAdapter()
-	if err := adm.Initialize(server.Router()); err != nil {
+	if err = adm.Initialize(server.Router()); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterAdminUIRoutes(server.Router(), cfg, adm, nil, WithUIFeatureFlagsRoute(true)); err != nil {
+	if err = RegisterAdminUIRoutes(server.Router(), cfg, adm, nil, WithUIFeatureFlagsRoute(true)); err != nil {
 		t.Fatal(err)
 	}
 	const api = "/admin/api/feature-flags"
 	check := func(method, path, body string, want int) {
 		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		res, err := server.WrappedRouter().Test(req)
-		if err != nil {
-			t.Fatal(err)
+		res, requestErr := server.WrappedRouter().Test(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
 		}
 		defer closeResponseBody(t, res)
 		if res.StatusCode != want {
@@ -166,8 +166,8 @@ func TestFeatureFlagsPermissions(t *testing.T) {
 		}
 		if want == 200 {
 			var payload map[string]any
-			if err := json.NewDecoder(res.Body).Decode(&payload); err != nil || payload["mutable"] != false {
-				t.Fatalf("expected read-only response, got %v, %v", payload, err)
+			if decodeErr := json.NewDecoder(res.Body).Decode(&payload); decodeErr != nil || payload["mutable"] != false {
+				t.Fatalf("expected read-only response, got %v, %v", payload, decodeErr)
 			}
 		}
 	}

@@ -116,9 +116,10 @@ func bindHostingProbe[T any](t *testing.T, p *quickstartHostingProbe, s router.S
 	p.shutdown = s.Shutdown
 	p.register = func(m router.HTTPMethod, path string, h router.HandlerFunc) { r.Group("/admin/api").Handle(m, path, h) }
 	p.static = func(dir string) { r.Group("/admin/api").Static("/assets", dir) }
-	p.miss = func(m router.HTTPMethod, h router.HandlerFunc) { r.(router.MissHandlerRegistrar).HandleMiss(m, h) }
-	p.validate = r.(router.StartupValidatorRegistrar).RegisterStartupValidator
-	p.snapshot = r.(router.RegistrationInspector).RegistrationSnapshot
+	miss := requireTestValue[router.MissHandlerRegistrar](t, r, "miss handler registrar")
+	p.miss = func(m router.HTTPMethod, h router.HandlerFunc) { miss.HandleMiss(m, h) }
+	p.validate = requireTestValue[router.StartupValidatorRegistrar](t, r, "router.StartupValidatorRegistrar").RegisterStartupValidator
+	p.snapshot = requireTestValue[router.RegistrationInspector](t, r, "router.RegistrationInspector").RegistrationSnapshot
 	p.mount = func(a *admin.Admin) error { return a.Initialize(NewHostRouter(r, cfg).Admin()) }
 }
 
@@ -460,10 +461,10 @@ func TestFiberHostingUnsupportedConfiguration(t *testing.T) {
 			var host hostingTestCapabilities
 			if major == "v2" {
 				s, _ := NewFiberServer(nil, admin.Config{}, nil, false, WithFiberLogger(false), WithFiberConfig(func(c *f2.Config) { c.GETOnly = true }))
-				host = s.(hostingTestCapabilities)
+				host = requireTestValue[hostingTestCapabilities](t, s, "hostingTestCapabilities")
 			} else {
 				s, _ := NewFiberV3Server(nil, admin.Config{}, nil, false, WithFiberV3Logger(false), WithFiberV3Config(func(c *f3.Config) { c.GETOnly = true }))
-				host = s.(hostingTestCapabilities)
+				host = requireTestValue[hostingTestCapabilities](t, s, "hostingTestCapabilities")
 			}
 			for _, err := range []error{host.ValidateBoundedIngress(router.BoundedIngressOptions{}), host.ConfigureBoundedIngress(router.BoundedIngressOptions{})} {
 				var typed *router.IngressConfigurationError
@@ -493,7 +494,7 @@ func TestFiberHostingLegacyServe(t *testing.T) {
 		t.Run(major, func(t *testing.T) {
 			p := hostingProbeFor(t, major, false)
 			p.register(router.GET, "/health", func(c router.Context) error { return c.SendString("legacy") })
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -521,17 +522,21 @@ func TestFiberHostingLegacyServe(t *testing.T) {
 			client := &http.Client{Timeout: time.Second}
 			deadline := time.Now().Add(4 * time.Second)
 			for {
-				resp, err := client.Get("http://" + address + "/admin/api/health")
-				if err == nil {
-					body, err := io.ReadAll(resp.Body)
+				req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/admin/api/health", nil)
+				if requestErr != nil {
+					t.Fatal(requestErr)
+				}
+				resp, requestErr := client.Do(req)
+				if requestErr == nil {
+					body, readErr := io.ReadAll(resp.Body)
 					closeResponseBody(t, resp)
-					if err != nil || resp.StatusCode != 200 || string(body) != "legacy" {
-						t.Fatalf("legacy response: %d %q %v", resp.StatusCode, body, err)
+					if readErr != nil || resp.StatusCode != http.StatusOK || string(body) != "legacy" {
+						t.Fatalf("legacy response: %d %q %v", resp.StatusCode, body, readErr)
 					}
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatalf("legacy Serve unavailable: %v", err)
+					t.Fatalf("legacy Serve unavailable: %v", requestErr)
 				}
 				time.Sleep(10 * time.Millisecond)
 			}

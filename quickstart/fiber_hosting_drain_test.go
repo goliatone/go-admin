@@ -105,11 +105,11 @@ func testQuickstartPipeline(t *testing.T, major string, bounded, pipelined bool,
 		unblock()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if err := run.Stop(ctx); err != nil {
-			t.Errorf("cleanup Stop: %v", err)
+		if cleanupErr := run.Stop(ctx); cleanupErr != nil {
+			t.Errorf("cleanup Stop: %v", cleanupErr)
 		}
-		if err := run.Wait(ctx); err != nil {
-			t.Errorf("cleanup Wait: %v", err)
+		if cleanupErr := run.Wait(ctx); cleanupErr != nil {
+			t.Errorf("cleanup Wait: %v", cleanupErr)
 		}
 	})
 	select {
@@ -119,20 +119,20 @@ func testQuickstartPipeline(t *testing.T, major string, bounded, pipelined bool,
 	case <-time.After(3 * time.Second):
 		t.Fatal("startup timeout")
 	}
-	conn, err := net.DialTimeout("tcp", run.Address(), time.Second)
+	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", run.Address())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		t.Fatal(err)
+	defer closeHostingResource(t, conn)
+	if writeErr := conn.SetDeadline(time.Now().Add(3 * time.Second)); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	wire := "GET /admin/api/held HTTP/1.1\r\nHost: test\r\n\r\n"
 	if pipelined {
 		wire += wire
 	}
-	if _, err := io.WriteString(conn, wire); err != nil {
-		t.Fatal(err)
+	if _, writeErr := io.WriteString(conn, wire); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	select {
 	case <-entered:
@@ -152,14 +152,14 @@ func testQuickstartPipeline(t *testing.T, major string, bounded, pipelined bool,
 	reader := bufio.NewReader(conn)
 	readResponse := func() {
 		t.Helper()
-		res, err := http.ReadResponse(reader, &http.Request{Method: "GET"})
-		if err != nil {
-			t.Fatalf("admitted response lost: %v (calls=%d)", err, calls.Load())
+		res, responseErr := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+		if responseErr != nil {
+			t.Fatalf("admitted response lost: %v (calls=%d)", responseErr, calls.Load())
 		}
-		data, err := io.ReadAll(res.Body)
-		res.Body.Close()
-		if err != nil || res.StatusCode != 200 || string(data) != payload {
-			t.Fatalf("admitted response: status=%d body=%q err=%v", res.StatusCode, data, err)
+		data, responseErr := io.ReadAll(res.Body)
+		closeResponseBody(t, res)
+		if responseErr != nil || res.StatusCode != http.StatusOK || string(data) != payload {
+			t.Fatalf("admitted response: status=%d body=%q responseErr=%v", res.StatusCode, data, responseErr)
 		}
 		if body == "chunked" && (len(res.TransferEncoding) != 1 || res.TransferEncoding[0] != "chunked") {
 			t.Fatalf("expected chunked framing: %v", res.TransferEncoding)
@@ -177,13 +177,13 @@ func testQuickstartPipeline(t *testing.T, major string, bounded, pipelined bool,
 		// Either a complete rejection or clean EOF is valid for unadmitted work.
 		_, err = reader.Peek(1)
 		if err == nil {
-			res, err := http.ReadResponse(reader, &http.Request{Method: "GET"})
-			if err != nil {
-				t.Fatalf("partial drain rejection: %v", err)
+			res, responseErr := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+			if responseErr != nil {
+				t.Fatalf("partial drain rejection: %v", responseErr)
 			}
 			_, readErr := io.Copy(io.Discard, res.Body)
-			res.Body.Close()
-			if res.StatusCode != 503 || readErr != nil {
+			closeResponseBody(t, res)
+			if res.StatusCode != http.StatusServiceUnavailable || readErr != nil {
 				t.Fatalf("drain rejection: status=%d err=%v", res.StatusCode, readErr)
 			}
 		} else if !errors.Is(err, io.EOF) {
@@ -237,11 +237,11 @@ func TestFiberHostingStreamDrainDeadline(t *testing.T) {
 						unblock()
 						ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 						defer cancel()
-						if err := run.Stop(ctx); err != nil && !errors.Is(err, router.ErrManagedDrainTimeout) {
-							t.Errorf("cleanup Stop: %v", err)
+						if cleanupErr := run.Stop(ctx); cleanupErr != nil && !errors.Is(cleanupErr, router.ErrManagedDrainTimeout) {
+							t.Errorf("cleanup Stop: %v", cleanupErr)
 						}
-						if err := run.Wait(ctx); err != nil && !errors.Is(err, router.ErrManagedDrainTimeout) {
-							t.Errorf("cleanup Wait: %v", err)
+						if cleanupErr := run.Wait(ctx); cleanupErr != nil && !errors.Is(cleanupErr, router.ErrManagedDrainTimeout) {
+							t.Errorf("cleanup Wait: %v", cleanupErr)
 						}
 					})
 					select {
@@ -251,11 +251,11 @@ func TestFiberHostingStreamDrainDeadline(t *testing.T) {
 					case <-time.After(3 * time.Second):
 						t.Fatal("startup timeout")
 					}
-					conn, err := net.DialTimeout("tcp", run.Address(), time.Second)
+					conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", run.Address())
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer conn.Close()
+					defer closeHostingResource(t, conn)
 					if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 						t.Fatal(err)
 					}

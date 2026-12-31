@@ -42,7 +42,7 @@ func TestFiberHostingOwnedStreams(t *testing.T) {
 func qualifyQuickstartStreams[T any](t *testing.T, s router.Server[T], r router.Router[T], bounded bool) {
 	t.Helper()
 	if bounded {
-		if err := s.(router.BoundedIngressServer).ConfigureBoundedIngress(router.BoundedIngressOptions{}); err != nil {
+		if err := requireTestValue[router.BoundedIngressServer](t, s, "router.BoundedIngressServer").ConfigureBoundedIngress(router.BoundedIngressOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,7 +70,10 @@ func qualifyQuickstartStreams[T any](t *testing.T, s router.Server[T], r router.
 		socket = c
 		mu.Unlock()
 		close(ready)
-		_, _, _ = c.ReadMessage()
+		// Shutdown must unblock the read without a client message.
+		if _, _, readErr := c.ReadMessage(); readErr == nil {
+			return errors.New("unexpected WebSocket message during drain")
+		}
 		return nil
 	})
 	stopStreams := func() {
@@ -81,13 +84,16 @@ func qualifyQuickstartStreams[T any](t *testing.T, s router.Server[T], r router.
 		}
 		mu.Lock()
 		ws := socket
+		socket = nil
 		mu.Unlock()
 		if ws != nil {
-			_ = ws.Close()
+			if closeErr := ws.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				t.Errorf("close hosted socket: %v", closeErr)
+			}
 		}
 	}
 	var hooks atomic.Int32
-	run, err := s.(router.ManagedServer).StartManaged(context.Background(), router.ManagedOptions{Address: "127.0.0.1:0", DrainTimeout: 2 * time.Second, OnShutdown: func(ctx context.Context) error {
+	run, err := requireTestValue[router.ManagedServer](t, s, "managed server").StartManaged(context.Background(), router.ManagedOptions{Address: "127.0.0.1:0", DrainTimeout: 2 * time.Second, OnShutdown: func(ctx context.Context) error {
 		hooks.Add(1)
 		stopStreams()
 		select {
@@ -104,36 +110,40 @@ func qualifyQuickstartStreams[T any](t *testing.T, s router.Server[T], r router.
 		stopStreams()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = run.Stop(ctx)
-		_ = run.Wait(ctx)
+		if stopErr := run.Stop(ctx); stopErr != nil {
+			t.Errorf("cleanup Stop: %v", stopErr)
+		}
+		if waitErr := run.Wait(ctx); waitErr != nil {
+			t.Errorf("cleanup Wait: %v", waitErr)
+		}
 	})
 	hostingWait(t, run.Serving(), "stream host Serving")
 	ws, response, err := (&websocket.Dialer{HandshakeTimeout: time.Second}).Dial("ws://"+run.Address()+"/ws", nil)
 	if response != nil && response.Body != nil {
-		_ = response.Body.Close()
+		closeResponseBody(t, response)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ws.Close()
+	defer closeHostingResource(t, ws)
 	hostingWait(t, ready, "websocket upgrade")
-	conn, err := net.DialTimeout("tcp", run.Address(), time.Second)
+	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", run.Address())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
-		t.Fatal(err)
+	defer closeHostingResource(t, conn)
+	if writeErr := conn.SetDeadline(time.Now().Add(4 * time.Second)); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := io.WriteString(conn, "GET /events HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
-		t.Fatal(err)
+	if _, writeErr := io.WriteString(conn, "GET /events HTTP/1.1\r\nHost: test\r\n\r\n"); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
+	defer closeResponseBody(t, res)
+	if res.StatusCode != http.StatusOK {
 		t.Fatalf("SSE status: %d", res.StatusCode)
 	}
 	reader := bufio.NewReader(res.Body)
@@ -185,11 +195,11 @@ func qualifyQuickstartStreams[T any](t *testing.T, s router.Server[T], r router.
 func TestFiberHostingBindAndCancellation(t *testing.T) {
 	for _, major := range []string{"v2", "v3"} {
 		t.Run(major+"/occupied-address", func(t *testing.T) {
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer listener.Close()
+			defer closeHostingResource(t, listener)
 			p := hostingProbeFor(t, major, false)
 			run, err := p.host.StartManaged(context.Background(), router.ManagedOptions{Address: listener.Addr().String(), DrainTimeout: time.Second})
 			if err != nil {
@@ -240,5 +250,12 @@ func TestFiberHostingBindAndCancellation(t *testing.T) {
 				t.Fatalf("restarted single-use server: %v", err)
 			}
 		})
+	}
+}
+
+func closeHostingResource(t *testing.T, resource io.Closer) {
+	t.Helper()
+	if err := resource.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close %T: %v", resource, err)
 	}
 }
