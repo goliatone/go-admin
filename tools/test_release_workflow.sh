@@ -451,6 +451,35 @@ function test_real_quickstart_sync {
     done
 }
 
+function test_release_rechecks_tracked_status {
+    local source_fixture="${fixture_root}/tracked-status"
+    local state="${fixture_root}/tracked-status-state"
+    mkdir -p "${source_fixture}" "${state}"
+    printf 'original\n' > "${source_fixture}/tracked.txt"
+    test_track_release_source "${source_fixture}"
+    (
+        cd "${source_fixture}" || exit 1
+        release_original_head=$(git rev-parse HEAD)
+        release:source:capture "${state}"
+        printf 'scratch\n' > untracked.txt
+
+        # A failing diff command must not turn a clean status into a tracked edit.
+        function git {
+            case "${1}" in
+                diff) return 128 ;;
+                status) [ "${fail_status:-0}" -eq 0 ] || return 128 ;;
+            esac
+            command git "$@"
+        }
+        release:source:assert_current "${state}"
+        if fail_status=1 release:source:assert_current "${state}" 2> "${state}/error"; then
+            echo "release ignored a failed status check" >&2
+            exit 1
+        fi
+        grep -q 'Unable to inspect tracked working tree state' "${state}/error"
+    )
+}
+
 function test_isolated_release_faults {
     local fault
     local source_fixture
@@ -520,6 +549,7 @@ function test_isolated_release_faults {
         assert_file_content "${source_fixture}/.release-notes.md" 'manual notes'
         grep -q 'go-admin v0.1.0' "${source_fixture}/quickstart/go.mod"
         if [ "${fault}" = drift ]; then
+            grep -q '^ M fixture.txt$' "${error_log}"
             assert_file_content "${source_fixture}/fixture.txt" 'concurrent edit'
         else
             assert_file_content "${source_fixture}/fixture.txt" retained
@@ -1812,6 +1842,7 @@ release_tests_run=0
 for release_test in \
     test_release_tests_do_not_require_documentation \
     test_release_source_isolation \
+    test_release_rechecks_tracked_status \
     test_isolated_release_faults \
     test_go_quality_cache_stays_outside_repository \
     test_go_quality_all_lints_full_repository \

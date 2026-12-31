@@ -1873,6 +1873,7 @@ function release:notes:assert_temporary {
 }
 
 function release:worktree:assert_clean {
+    local message=${1:-"Tracked working tree changes are present; commit or stash them before release."}
     local tracked_status
 
     tracked_status=$(git status --porcelain --untracked-files=no) || {
@@ -1880,8 +1881,7 @@ function release:worktree:assert_clean {
         return 1
     }
     if [ -n "${tracked_status}" ]; then
-        echo "Tracked working tree changes are present; commit or stash them before release." >&2
-        git status --short --untracked-files=no >&2
+        printf '%s\n' "${message}" "${tracked_status}" >&2
         return 1
     fi
 }
@@ -2134,10 +2134,7 @@ function release:source:assert_current {
     local state_dir=${1}
     [ "$(git rev-parse HEAD)" = "${release_original_head}" ] || return 1
     release:source:assert_index "${state_dir}" || return 1
-    if ! git diff --quiet --; then
-        echo "Tracked release inputs changed during isolated preparation." >&2
-        return 1
-    fi
+    release:worktree:assert_clean "Tracked release inputs changed during isolated preparation."
 }
 
 function release:source:assert_index {
