@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	fiber "github.com/gofiber/fiber/v3"
 	"github.com/goliatone/go-admin/admin"
@@ -79,7 +80,7 @@ func TestWebsiteCreateLocale(t *testing.T) {
 		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", "https://example.org")
-		resp, e := server.WrappedRouter().Test(req)
+		resp, e := server.WrappedRouter().Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
 		webcheck(t, e)
 		defer resp.Body.Close()
 		raw, e := io.ReadAll(resp.Body)
