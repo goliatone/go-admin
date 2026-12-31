@@ -163,20 +163,24 @@ func decode(raw []byte) (descriptor, error) {
 		return d, errors.New("invalid input archive")
 	}
 	parts := map[string][]byte{}
-	remaining := uint64(maxArchive)
+	remaining := int64(maxArchive)
 	for _, f := range zr.File {
+		size := f.UncompressedSize64
+		if size > maxArchive {
+			return d, errors.New("archive member too large")
+		}
+		remaining -= int64(size)
 		id, blob := strings.CutPrefix(f.Name, "blobs/")
-		if f.Name != "input.json" && (!blob || !validID(id)) || parts[f.Name] != nil || !f.Mode().IsRegular() || f.Method != zip.Store || f.UncompressedSize64 > remaining || f.CompressedSize64 != f.UncompressedSize64 || (!blob && f.UncompressedSize64 > maxDescriptor) {
+		if f.Name != "input.json" && (!blob || !validID(id)) || parts[f.Name] != nil || !f.Mode().IsRegular() || f.Method != zip.Store || remaining < 0 || f.CompressedSize64 != size || (!blob && size > maxDescriptor) {
 			return d, errors.New("invalid archive member")
 		}
-		remaining -= f.UncompressedSize64
 		r, err := f.Open()
 		if err != nil {
 			return d, err
 		}
-		data, err := io.ReadAll(io.LimitReader(r, int64(f.UncompressedSize64)+1))
+		data, err := io.ReadAll(io.LimitReader(r, int64(size)+1))
 		closeErr := r.Close()
-		if err != nil || closeErr != nil || uint64(len(data)) != f.UncompressedSize64 || (blob && Digest(data) != id) {
+		if err != nil || closeErr != nil || uint64(len(data)) != size || (blob && Digest(data) != id) {
 			return d, errors.New("invalid archive data")
 		}
 		parts[f.Name] = data

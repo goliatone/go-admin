@@ -86,8 +86,17 @@ func (p *Publisher) buildArchive(ctx context.Context, raw []byte, expected strin
 	return p.verifiedSeal(ctx, id)
 }
 
-func syncPath(name string) error {
-	f, err := os.Open(name)
+func (p *Publisher) syncLocalPath(name string) error {
+	root := p.root
+	// Initial setup also flushes the configured parent directory itself.
+	if name == filepath.Dir(root) {
+		root = name
+	}
+	rel, err := filepath.Rel(root, name)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenInRoot(root, rel)
 	if err != nil {
 		return err
 	}
@@ -173,21 +182,26 @@ func regular(dir, name string, limit int64) ([]byte, error) {
 			break
 		}
 	}
-	filename := filepath.Join(dir, name)
-	info, err := os.Lstat(filename)
+	info, err := os.Lstat(filepath.Join(dir, name))
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > limit {
 		return nil, fmt.Errorf("unexpected file %q", name)
 	}
-	f, err := os.Open(filename)
+	f, err := os.OpenInRoot(dir, name)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, errors.Join(fmt.Errorf("changed file %q", name), err, f.Close())
+	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(data)) != info.Size() {
+	if err = errors.Join(err, f.Close()); err != nil {
+		return nil, err
+	}
+	if int64(len(data)) != info.Size() {
 		return nil, fmt.Errorf("failed reading %q", name)
 	}
 	return data, nil

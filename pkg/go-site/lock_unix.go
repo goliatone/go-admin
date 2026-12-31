@@ -29,13 +29,11 @@ func (p *Publisher) lock(ctx context.Context, initialize bool) (*os.File, error)
 			return f, nil
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) {
-			f.Close()
-			return nil, err
+			return nil, errors.Join(err, f.Close())
 		}
 		select {
 		case <-ctx.Done():
-			f.Close()
-			return nil, ctx.Err()
+			return nil, errors.Join(ctx.Err(), f.Close())
 		case <-time.After(10 * time.Millisecond):
 		}
 	}

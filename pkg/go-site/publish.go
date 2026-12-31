@@ -79,11 +79,15 @@ func (p *Publisher) Initialize(ctx context.Context) error {
 	if err := p.commit(ctx, state{Version: format, Scope: p.cfg.Scope}); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	root, err := os.OpenRoot(p.root)
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+	f, err := root.OpenFile(activationLock, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return errors.Join(err, root.Close())
+	}
+	if err := errors.Join(f.Sync(), f.Close(), root.Close()); err != nil {
 		return err
 	}
 	return p.syncPath(p.root)

@@ -164,7 +164,7 @@ func TestRetryInitialization(t *testing.T) {
 				} else if name == p.root {
 					return context.Canceled
 				}
-				return syncPath(name)
+				return p.syncLocalPath(name)
 			}
 			if err = p.Initialize(stopped); err != context.Canceled {
 				t.Fatal("setup not interrupted", err)

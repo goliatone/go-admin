@@ -106,7 +106,9 @@ func Open(ctx context.Context, c Config) (*Publisher, error) {
 			return nil, errors.New("unsafe publisher directory")
 		}
 	}
-	return &Publisher{cfg: c, root: root, mount: base.Path, policy: Digest(policy), base: base, syncPath: syncPath}, nil
+	p := &Publisher{cfg: c, root: root, mount: base.Path, policy: Digest(policy), base: base}
+	p.syncPath = p.syncLocalPath
+	return p, nil
 }
 
 func (p *Publisher) baseline(ctx context.Context) (Inventory, error) {

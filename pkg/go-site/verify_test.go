@@ -215,7 +215,7 @@ func TestSealDurability(t *testing.T) {
 		if filepath.Base(name) == stop {
 			return fail
 		}
-		return syncPath(name)
+		return p.syncLocalPath(name)
 	}
 	reject := func() {
 		t.Helper()
@@ -264,7 +264,7 @@ func TestSealDurability(t *testing.T) {
 	if got != active || !bytes.Contains(page.Data, []byte("Guide")) {
 		t.Fatal("prior release lost")
 	}
-	p.syncPath = syncPath
+	p.syncPath = p.syncLocalPath
 	b, err := p.Build(ctx, in)
 	must(t, err)
 	_, err = p.Promote(ctx, b.ID, active.ID)
@@ -297,5 +297,26 @@ func TestLocalizedAssetLinks(t *testing.T) {
 		if _, err = p.Build(ctx, in); err == nil {
 			t.Fatal("accepted", tag)
 		}
+	}
+}
+
+func TestPublisherSyncBoundary(t *testing.T) {
+	cfg := testConfig(t)
+	p, err := Open(t.Context(), cfg)
+	must(t, err)
+	// The parent directory needs a durability flush, but its other files
+	// are outside this publisher's scope.
+	must(t, p.syncPath(filepath.Dir(p.root)))
+	outside := filepath.Join(cfg.Root, "sibling")
+	must(t, os.WriteFile(outside, []byte("private"), 0600))
+	link := filepath.Join(p.root, "link")
+	must(t, os.Symlink(outside, link))
+	for _, name := range []string{outside, link} {
+		if err := p.syncPath(name); err == nil {
+			t.Fatalf("synced out-of-scope path %q", name)
+		}
+	}
+	if _, err := regular(p.root, "link", maxArchive); err == nil {
+		t.Fatal("read through an out-of-scope symlink")
 	}
 }
