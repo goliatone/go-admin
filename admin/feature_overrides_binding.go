@@ -33,6 +33,15 @@ func newFeatureOverridesBinding(a *Admin) boot.FeatureOverridesBinding {
 	return &featureOverridesBinding{admin: a}
 }
 
+// FeatureFlagsViewAllowed checks the same actor and scope as the flags API.
+func (a *Admin) FeatureFlagsViewAllowed(c router.Context) bool {
+	if a == nil || c == nil {
+		return false
+	}
+	ctx := a.adminContextFromRequest(c, a.config.DefaultLocale)
+	return a.requirePermission(ctx, a.config.FeatureFlagsViewPermission, "feature_flags") == nil
+}
+
 func (b *featureOverridesBinding) List(c router.Context) (map[string]any, error) {
 	if b == nil || b.admin == nil {
 		return nil, goerrors.New("admin required", goerrors.CategoryInternal).WithCode(http.StatusInternalServerError)
@@ -47,6 +56,7 @@ func (b *featureOverridesBinding) List(c router.Context) (map[string]any, error)
 		return nil, err
 	}
 	scopeChain := scopeChainForOverride(scopeRef)
+	adminCtx.Context = WithResolvedPermissionsCache(adminCtx.Context)
 
 	keys := parseFeatureOverrideKeys(c)
 	if len(keys) == 0 {
@@ -68,7 +78,7 @@ func (b *featureOverridesBinding) List(c router.Context) (map[string]any, error)
 	payload := map[string]any{
 		"scope":   scopeName,
 		"flags":   flags,
-		"mutable": mutable,
+		"mutable": mutable && permissionAllowed(b.admin.authorizer, adminCtx.Context, b.admin.config.FeatureFlagsUpdatePermission, "feature_flags"),
 	}
 	if scopeID != "" {
 		payload["scope_id"] = scopeID
@@ -185,6 +195,11 @@ func (b *featureOverridesBinding) resolveTraceableFeatureFlag(ctx context.Contex
 	if err != nil {
 		return nil, err
 	}
+	// Runtime resolution can fall back on store failure. The editor must not
+	// present that fallback as an authoritative read.
+	if trace.Override.Error != nil || trace.Default.Error != nil {
+		return nil, goerrors.New("feature flag state unavailable", goerrors.CategoryInternal).WithCode(http.StatusServiceUnavailable)
+	}
 	overrideState := trace.Override.State
 	if overrideState == "" {
 		overrideState = fggate.OverrideStateMissing
@@ -192,7 +207,11 @@ func (b *featureOverridesBinding) resolveTraceableFeatureFlag(ctx context.Contex
 	override := map[string]any{
 		"state": overrideState,
 	}
-	if trace.Override.Value != nil {
+	if len(scopeChain) > 1 && trace.Override.Match.Kind == fggate.ScopeSystem &&
+		(overrideState == fggate.OverrideStateEnabled || overrideState == fggate.OverrideStateDisabled) {
+		override["state"] = fggate.OverrideStateMissing
+		override["inherited_from"] = featureOverrideScopeSystem
+	} else if trace.Override.Value != nil {
 		override["value"] = *trace.Override.Value
 	}
 	defaultInfo := map[string]any{

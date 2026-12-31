@@ -513,7 +513,7 @@ type preferenceReadsKey struct{}
 
 type preferenceReads struct {
 	themeSelectors sync.Map // preferenceReadKey -> *themeRead
-	systemFlags    sync.Map // *preferencesStoreBridge -> *systemFlagRead
+	flagLayers     sync.Map // flagLayerKey -> *flagLayerRead
 }
 
 func preferenceReadsFromContext(ctx context.Context) *preferenceReads {
@@ -537,7 +537,7 @@ type themeRead struct {
 func invalidatePreferenceReads(ctx context.Context) {
 	if cache := preferenceReadsFromContext(ctx); cache != nil {
 		cache.themeSelectors.Clear()
-		cache.systemFlags.Clear()
+		cache.flagLayers.Clear()
 	}
 }
 

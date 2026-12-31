@@ -8,6 +8,7 @@ export interface FlagDefault {
 }
 
 export interface FlagOverride {
+  inherited_from?: 'system';
   state: string;
   value?: boolean;
 }
@@ -22,6 +23,8 @@ export interface Flag {
 }
 
 export interface FlagsPayload {
+  scope: string;
+  scope_id?: string;
   flags: Flag[];
   mutable: boolean;
 }

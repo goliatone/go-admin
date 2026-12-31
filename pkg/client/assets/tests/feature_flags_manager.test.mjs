@@ -222,6 +222,10 @@ test('feature flags manager sends csrf token on flag updates', async () => {
 
     manager.scopeSelect = { value: 'system' };
     manager.scopeIdInput = { value: '' };
+    manager.loadedScope = 'scope=system';
+    manager.allFlags = [{ key: 'debug' }];
+    manager.isMutable = true;
+    manager.resetResults = () => {};
     manager.loadFlags = async () => {};
 
     await manager.updateFlag('debug', 'enabled');
@@ -256,4 +260,64 @@ test('feature flags manager sends csrf token on flag updates', async () => {
     scope: 'system',
     enabled: true,
   }));
+});
+
+test('feature flags discard editable rows and late responses when switching scope', async () => {
+  await withFeatureFlagsDOM([describedFlag], async ({ manager }) => {
+    const originalFetch = globalThis.fetch;
+    const pending = [];
+    globalThis.fetch = () => new Promise(resolve => pending.push(resolve));
+    try {
+      manager.scopeSelect = { value: 'tenant' };
+      manager.scopeIdInput = { value: 'first' };
+      const first = manager.loadFlags();
+      assert.equal(document.querySelector('.action-menu-trigger'), null);
+      manager.scopeIdInput.value = 'second';
+      const second = manager.loadFlags();
+      pending[1](Response.json({ scope: 'tenant', scope_id: 'second', flags: [plainFlag], mutable: false }));
+      await second;
+      pending[0](Response.json({ scope: 'tenant', scope_id: 'first', flags: [describedFlag], mutable: true }));
+      await first;
+      assert.match(manager.tableBody.textContent, /plain\.flag/);
+      assert.doesNotMatch(manager.tableBody.textContent, /debug\.panel/);
+      assert.equal(document.querySelector('.action-menu-trigger').disabled, true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test('flag edits require a matching response and serialize updates until refresh', async () => {
+  await withFeatureFlagsDOM([], async ({ manager }) => {
+    const originalFetch = globalThis.fetch;
+    const pending = [];
+    globalThis.fetch = () => new Promise(resolve => pending.push(resolve));
+    const list = { scope: 'system', mutable: true, flags: [plainFlag] };
+    try {
+      for (const invalid of [{ scope: 'user' }, { mutable: 'false' }, { flags: [{}] }]) {
+        const load = manager.loadFlags();
+        pending.shift()(Response.json({ ...list, ...invalid }));
+        await load;
+        assert.equal(manager.isMutable, false);
+      }
+      const load = manager.loadFlags();
+      pending.shift()(Response.json(list));
+      await load;
+      const save = manager.updateFlag(plainFlag.key, 'enabled');
+      await manager.updateFlag(plainFlag.key, 'disabled');
+      await manager.loadFlags();
+      assert.equal(pending.length, 1);
+      pending.shift()(Response.json({ status: 'ok' }));
+      await new Promise(resolve => setImmediate(resolve));
+      pending.shift()(Response.json(list));
+      await save;
+      manager.scopeSelect = { value: 'user' };
+      manager.scopeIdInput = { value: 'different' };
+      await manager.updateFlag(plainFlag.key, 'unset');
+      assert.equal(pending.length, 0);
+      assert.equal(manager.isMutable, false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

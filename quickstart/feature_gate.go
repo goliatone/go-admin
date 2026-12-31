@@ -7,7 +7,6 @@ import (
 	"github.com/goliatone/go-admin/admin"
 	goauthadapter "github.com/goliatone/go-auth/adapters/featuregate"
 	"github.com/goliatone/go-featuregate/adapters/configadapter"
-	"github.com/goliatone/go-featuregate/adapters/optionsadapter"
 	fggate "github.com/goliatone/go-featuregate/gate"
 	"github.com/goliatone/go-featuregate/resolver"
 )
@@ -21,8 +20,7 @@ func buildFeatureGate(cfg admin.Config, defaults map[string]bool, store admin.Pr
 		resolver.WithClaimsProvider(goauthadapter.NewClaimsProvider()),
 	}
 	if store != nil {
-		stateStore := admin.NewPreferencesStoreAdapter(store, admin.WithDeleteMissing(true))
-		overrides := optionsadapter.NewStore(stateStore)
+		overrides := admin.NewPreferenceFlagStore(store)
 		options = append(options, resolver.WithOverrideStore(overrides))
 	}
 	return resolver.New(options...)

@@ -52,6 +52,16 @@ func TestFeatureFlagsAPIListAndMutate(t *testing.T) {
 		t.Fatalf("expected users.signup flag in list")
 	}
 
+	parent := httptest.NewRequest("POST", "/admin/api/feature-flags", strings.NewReader(`{"key":"users","enabled":true,"scope":"system"}`))
+	parent.Header.Set("Content-Type", "application/json")
+	parentResp, err := server.WrappedRouter().Test(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeResponseBody(t, parentResp)
+	if parentResp.StatusCode != 200 {
+		t.Fatal(parentResp.StatusCode)
+	}
 	postBody := `{"key":"users.signup","enabled":false,"scope":"system"}`
 	postReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/admin/api/feature-flags", strings.NewReader(postBody))
 	postReq.Header.Set("Content-Type", "application/json")
@@ -76,6 +86,11 @@ func TestFeatureFlagsAPIListAndMutate(t *testing.T) {
 		t.Fatalf("expected override state disabled, got %v", override["state"])
 	}
 
+	inherited := findFlag(getFeatureFlags(t, server, "/admin/api/feature-flags?scope=tenant&scope_id=tenant-1"), "users.signup")
+	if o := flagMap(inherited["override"]); inherited["effective"] != false || o["state"] != "missing" || o["inherited_from"] != "system" || o["value"] != nil {
+		t.Fatalf("expected inherited system value with no tenant override, got %v", inherited)
+	}
+
 	deleteBody := `{"key":"users.signup","scope":"system"}`
 	deleteReq := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/admin/api/feature-flags", strings.NewReader(deleteBody))
 	deleteReq.Header.Set("Content-Type", "application/json")
@@ -98,11 +113,80 @@ func TestFeatureFlagsAPIListAndMutate(t *testing.T) {
 		t.Fatalf("expected override cleared after unset, got %v", override["state"])
 	}
 
+	if parent := findFlag(flags, "users"); flagMap(parent["override"])["state"] != "enabled" {
+		t.Fatalf("child write changed parent %v", parent)
+	}
 	scopeFlags := getFeatureFlags(t, server, "/admin/api/feature-flags?scope=tenant&scope_id=tenant-1")
 	flag = findFlag(scopeFlags, "users.signup")
 	if flag == nil {
 		t.Fatalf("expected users.signup flag in tenant scope list")
 	}
+}
+
+type brokenFlagStore struct{ admin.PreferencesStore }
+
+func (brokenFlagStore) Resolve(context.Context, admin.PreferencesResolveInput) (admin.PreferenceSnapshot, error) {
+	return admin.PreferenceSnapshot{}, admin.ErrForbidden
+}
+
+type flagViewer struct{}
+
+func (flagViewer) Can(_ context.Context, action, resource string) bool {
+	return action == "flags.read" && resource == "feature_flags"
+}
+
+func TestFeatureFlagsPermissions(t *testing.T) {
+	cfg := admin.Config{BasePath: "/admin", AuthConfig: &admin.AuthConfig{AllowUnauthenticatedRoutes: true}, FeatureFlagsViewPermission: "flags.read", FeatureFlagsUpdatePermission: "flags.write"}
+	store := admin.NewInMemoryPreferencesStore()
+	adm, err := admin.New(cfg, admin.Dependencies{FeatureGate: buildFeatureGate(cfg, map[string]bool{"users.signup": true}, store), PreferencesStore: store, Authorizer: flagViewer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := router.NewFiberAdapter()
+	if err := adm.Initialize(server.Router()); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterAdminUIRoutes(server.Router(), cfg, adm, nil, WithUIFeatureFlagsRoute(true)); err != nil {
+		t.Fatal(err)
+	}
+	const api = "/admin/api/feature-flags"
+	check := func(method, path, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := server.WrappedRouter().Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeResponseBody(t, res)
+		if res.StatusCode != want {
+			t.Fatalf("%s %s status %d, want %d", method, path, res.StatusCode, want)
+		}
+		if want == 200 {
+			var payload map[string]any
+			if err := json.NewDecoder(res.Body).Decode(&payload); err != nil || payload["mutable"] != false {
+				t.Fatalf("expected read-only response, got %v, %v", payload, err)
+			}
+		}
+	}
+	check("GET", api, "", 200)
+	check("POST", api, `{"key":"users.signup","enabled":false}`, 403)
+	check("DELETE", api, `{"key":"users.signup"}`, 403)
+	adm.WithAuthorizer(denyAllQuickstartAuthorizer{})
+	check("GET", api, "", 403)
+	check("GET", "/admin/feature-flags", "", 403)
+	failed := brokenFlagStore{store}
+	adm, err = admin.New(cfg, admin.Dependencies{FeatureGate: buildFeatureGate(cfg, nil, failed), PreferencesStore: store, Authorizer: flagViewer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server = router.NewFiberAdapter()
+	if err = adm.Initialize(server.Router()); err != nil {
+		t.Fatal(err)
+	}
+	check("GET", api, "", 503)
 }
 
 func TestFeatureFlagsAPIIncludesUsersDescriptionAndDefault(t *testing.T) {

@@ -2,6 +2,7 @@ package quickstart
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"path"
 	"strings"
@@ -401,7 +402,7 @@ func RegisterAdminUIRoutes[T any](r router.Router[T], cfg admin.Config, adm *adm
 		return resolveQuickstartAdminAPIRoutePath(adm, cfg, options.basePath, route, fallbackSegments...)
 	}
 
-	registerAdminUIStandardRoutes(r, options, wrap, renderView, resolveAPIBase, resolveAPIPath)
+	registerAdminUIStandardRoutes(r, adm, options, wrap, renderView, resolveAPIBase, resolveAPIPath)
 	registerAdminUITranslationRoutes(r, options, wrap, renderView, resolveAPIBase)
 	return nil
 }
@@ -558,6 +559,7 @@ func applyAdminUIRoutePathDefaults(options *uiRouteOptions) {
 
 func registerAdminUIStandardRoutes[T any](
 	r router.Router[T],
+	adm *admin.Admin,
 	options uiRouteOptions,
 	wrap func(router.HandlerFunc) router.HandlerFunc,
 	renderView func(router.Context, string, string, string, router.ViewContext) error,
@@ -587,6 +589,9 @@ func registerAdminUIStandardRoutes[T any](
 
 	if options.registerFeatureFlags {
 		r.Get(options.featureFlagsPath, wrap(func(c router.Context) error {
+			if !adm.FeatureFlagsViewAllowed(c) {
+				return c.SendStatus(http.StatusForbidden)
+			}
 			apiBase := resolveAPIBase()
 			return renderView(c, options.featureFlagsTemplate, options.featureFlagsTitle, options.featureFlagsActive, router.ViewContext{
 				"feature_flags_api_path": prefixBasePath(apiBase, "feature-flags"),

@@ -9,6 +9,8 @@ import (
 
 	"github.com/goliatone/go-featuregate/adapters/optionsadapter"
 	"github.com/goliatone/go-featuregate/ferrors"
+	"github.com/goliatone/go-featuregate/gate"
+	"github.com/goliatone/go-featuregate/store"
 	"github.com/goliatone/go-options/pkg/state"
 )
 
@@ -127,14 +129,44 @@ func prefStoreRequiredError(ref state.Ref, operation string) error {
 	return ferrors.WrapSentinel(ErrPreferencesStoreRequired, "optionsadapter: preferences store is required", meta)
 }
 
-type systemFlagRead struct {
+// NewPreferenceFlagStore isolates each flag before the options adapter expands
+// dotted paths. Both "users" and "users.signup" are independent booleans.
+func NewPreferenceFlagStore(prefs PreferencesStore) store.ReadWriter {
+	return &preferenceFlagStore{bridge: &preferencesStoreBridge{store: prefs, exactFlags: true}}
+}
+
+type preferenceFlagStore struct{ bridge *preferencesStoreBridge }
+
+func (s *preferenceFlagStore) forKey(key string) *optionsadapter.Store {
+	adapter := optionsadapter.NewPreferencesStoreAdapter(s.bridge, optionsadapter.WithKeys(gate.NormalizeKey(key)), optionsadapter.WithDeleteMissing(true))
+	return optionsadapter.NewStore(adapter)
+}
+
+func (s *preferenceFlagStore) GetAll(ctx context.Context, key string, chain gate.ScopeChain) ([]store.OverrideMatch, error) {
+	return s.forKey(key).GetAll(ctx, key, chain)
+}
+func (s *preferenceFlagStore) Set(ctx context.Context, key string, scope gate.ScopeRef, enabled bool, actor gate.ActorRef) error {
+	return s.forKey(key).Set(ctx, key, scope, enabled, actor)
+}
+func (s *preferenceFlagStore) Unset(ctx context.Context, key string, scope gate.ScopeRef, actor gate.ActorRef) error {
+	return s.forKey(key).Unset(ctx, key, scope, actor)
+}
+
+type flagLayerKey struct {
+	bridge *preferencesStoreBridge
+	level  PreferenceLevel
+	scope  PreferenceScope
+}
+
+type flagLayerRead struct {
 	once      sync.Once
 	effective map[string]any
 	err       error
 }
 
 type preferencesStoreBridge struct {
-	store PreferencesStore
+	exactFlags bool
+	store      PreferencesStore
 }
 
 func (b *preferencesStoreBridge) Resolve(ctx context.Context, input optionsadapter.PreferencesResolveInput) (optionsadapter.PreferencesSnapshot, error) {
@@ -150,22 +182,33 @@ func (b *preferencesStoreBridge) Resolve(ctx context.Context, input optionsadapt
 		Levels: levels,
 		Keys:   append([]string(nil), input.Keys...),
 	}
-	// Only the unfiltered system layer is identical across shell feature checks.
-	// Keep scoped, keyed and multi-layer reads on the normal resolver path.
+	// Read a layer once per request and return only the exact key to the
+	// path adapter. Ordinary filtered preference reads keep their own filters.
 	cache := preferenceReadsFromContext(ctx)
-	if cache != nil && in.Scope == (PreferenceScope{}) && len(in.Keys) == 0 && len(levels) == 1 && levels[0] == PreferenceLevelSystem {
-		value, _ := cache.systemFlags.LoadOrStore(b, &systemFlagRead{})
-		read := value.(*systemFlagRead)
+	if cache != nil && len(levels) == 1 && (b.exactFlags || (in.Scope == (PreferenceScope{}) && len(in.Keys) == 0 && levels[0] == PreferenceLevelSystem)) {
+		layer := flagLayerKey{b, levels[0], in.Scope}
+		value, _ := cache.flagLayers.LoadOrStore(layer, &flagLayerRead{})
+		read := value.(*flagLayerRead)
+		in.Keys = nil
 		read.once.Do(func() {
 			snapshot, err := b.store.Resolve(ctx, in)
 			if err != nil {
 				read.err = err
-				cache.systemFlags.CompareAndDelete(b, read)
+				cache.flagLayers.CompareAndDelete(layer, read)
 				return
 			}
 			read.effective = primitives.CloneAnyMapDeep(snapshot.Effective)
 		})
-		return optionsadapter.PreferencesSnapshot{Effective: primitives.CloneAnyMapDeep(read.effective)}, read.err
+		effective := read.effective
+		if len(input.Keys) > 0 {
+			effective = make(map[string]any, len(input.Keys))
+			for _, key := range input.Keys {
+				if value, ok := read.effective[key]; ok {
+					effective[key] = value
+				}
+			}
+		}
+		return optionsadapter.PreferencesSnapshot{Effective: primitives.CloneAnyMapDeep(effective)}, read.err
 	}
 	snapshot, err := b.store.Resolve(ctx, in)
 	if err != nil {

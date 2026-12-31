@@ -198,7 +198,7 @@ that flag. For localization later, supply a custom resolver via
 
 ## Review feature flags
 
-Open **Feature Flags** and choose who the flags apply to under **Scope**. For a tenant, organization or user, select or enter a **Scope ID**. Choose **Apply scope**, then filter by key. Expand a key to read its description when available. **Effective** shows the resolved value. With update access, choose **Enabled**, **Disabled** or **Default** under **Update**. Default removes the override for this scope.
+Open **Feature Flags** and choose who the flags apply to under **Scope**. For a tenant, organization or user, select or enter a **Scope ID**. Choose **Apply scope**, then filter by key. Expand a key to read its description when available. **Effective** shows the resolved value. With update access, choose **Enabled**, **Disabled** or **Default** under **Update**. Default removes the override for this scope. If **Source** shows **System override**, the selected scope inherits that value. Choose **System** to change it there. **Read only** means updates are unavailable for your account or the configured store.
 
 ## Runtime Overrides (Feature Flags API)
 

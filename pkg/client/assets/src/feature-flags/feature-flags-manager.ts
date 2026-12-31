@@ -39,12 +39,16 @@ const ACTION_OPTIONS: ActionMenuOption[] = [
 
 const FLAG_TABLE_COLUMN_COUNT = 6;
 
+function icon(path: string, muted = false): string {
+  return `<svg aria-hidden="true" class="w-4 h-4${muted ? ' flag-muted' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${path}"/></svg>`;
+}
+
 const ICONS: Record<string, string> = {
-  check: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>',
-  x: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>',
-  minus: '<svg class="w-4 h-4 flag-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4"/></svg>',
-  chevronDown: '<svg class="w-4 h-4 flag-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>',
-  chevronRight: '<svg class="w-4 h-4 flag-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>',
+  check: icon('M5 13l4 4L19 7'),
+  x: icon('M6 18L18 6M6 6l12 12'),
+  minus: icon('M20 12H4', true),
+  chevronDown: icon('M19 9l-7 7-7-7', true),
+  chevronRight: icon('M9 5l7 7-7 7', true),
 };
 
 function closeMenu(dropdown: HTMLElement): void {
@@ -68,6 +72,8 @@ export class FeatureFlagsManager {
   private emptyState: HTMLElement | null = null;
 
   private loadVersion = 0;
+  private loadedScope = '';
+  private saving = false;
   private allFlags: Flag[] = [];
   private isMutable = false;
   private expandedKeys = new Set<string>();
@@ -91,9 +97,10 @@ export class FeatureFlagsManager {
     this.cacheElements();
     this.bindEvents();
     this.initScopeSearch();
-    this.syncFromQuery();
+    const validScope = this.syncFromQuery();
     this.scopeIdInput?.addEventListener('input', () => this.resetResults('Apply scope to view flags.'));
-    this.loadFlags();
+    if (validScope) this.loadFlags();
+    else this.resetResults('Invalid scope. Choose a scope and apply it.');
   }
 
   /**
@@ -221,12 +228,14 @@ export class FeatureFlagsManager {
     ];
   }
 
-  private syncFromQuery(): void {
+  private syncFromQuery(): boolean {
     const params = new URLSearchParams(window.location.search);
     const scope = params.get('scope') as ScopeType | null;
     const scopeId = params.get('scope_id');
 
-    if (scope && !['system', 'tenant', 'org', 'user'].includes(scope)) return;
+    if ((scope !== null && !['system', 'tenant', 'org', 'user'].includes(scope)) ||
+        (scopeId && (!scope || scope === 'system')) ||
+        params.getAll('scope').length > 1 || params.getAll('scope_id').length > 1) return false;
     if (scope && this.scopeSearchBox) {
       this.scopeSearchBox.setScope(scope);
       if (scope !== 'system' && scopeId) {
@@ -241,26 +250,13 @@ export class FeatureFlagsManager {
         this.scopeIdInput.value = scopeId;
       }
     }
-  }
-
-  private syncUrl(): void {
-    const params = new URLSearchParams();
-    const scope = this.scopeSelect?.value || 'system';
-    params.set('scope', scope);
-
-    if (scope !== 'system' && this.scopeIdInput?.value.trim()) {
-      params.set('scope_id', this.scopeIdInput.value.trim());
-    }
-
-    const query = params.toString();
-    const next = query ? `${window.location.pathname}?${query}` : window.location.pathname;
-    window.history.replaceState({}, '', next);
+    return true;
   }
 
   private buildScopeParams(): { scope: string; scopeId: string; params: URLSearchParams } {
     // Use scopeSearchBox if available, otherwise fall back to direct element access
     const scope = this.scopeSearchBox?.getScope() || this.scopeSelect?.value || 'system';
-    const scopeId = this.scopeSearchBox?.getScopeId() || this.scopeIdInput?.value.trim() || '';
+    const scopeId = scope === 'system' ? '' : this.scopeIdInput?.value.trim() || '';
     const params = new URLSearchParams();
     params.set('scope', scope);
 
@@ -273,6 +269,7 @@ export class FeatureFlagsManager {
 
   private resetResults(message: string): void {
     this.loadVersion++;
+    this.loadedScope = '';
     this.allFlags = [];
     this.isMutable = false;
     if (this.mutableStateEl) this.mutableStateEl.textContent = '—';
@@ -291,6 +288,7 @@ export class FeatureFlagsManager {
   }
 
   async loadFlags(): Promise<void> {
+    if (this.saving) return;
     const { scope, scopeId, params } = this.buildScopeParams();
     if (scope !== 'system' && !scopeId) {
       this.resetResults('Enter a scope ID and apply scope.');
@@ -298,7 +296,8 @@ export class FeatureFlagsManager {
     }
     this.resetResults('Loading flags…');
     const version = this.loadVersion;
-    this.syncUrl();
+    const requested = params.toString();
+    window.history.replaceState(window.history.state, '', window.location.pathname + '?' + requested + window.location.hash);
 
     const url = `${this.config.apiPath}?${params.toString()}`;
 
@@ -317,16 +316,24 @@ export class FeatureFlagsManager {
 
       const payload: FlagsPayload = await response.json();
       if (version !== this.loadVersion) return;
+      if (payload.scope !== scope || (payload.scope_id ?? '') !== scopeId ||
+          typeof payload.mutable !== 'boolean' || !Array.isArray(payload.flags) ||
+          !payload.flags.every(flag => typeof flag?.key === 'string' && flag.key.trim() && typeof flag.effective === 'boolean') ||
+          requested !== this.buildScopeParams().params.toString()) {
+        this.resetResults('Invalid flag response. Select Refresh to retry.');
+        return;
+      }
+      this.loadedScope = requested;
       const status = document.getElementById('flags-status');
       if (status) status.hidden = true;
       if (this.searchInput) this.searchInput.disabled = false;
-      this.isMutable = !!payload.mutable;
+      this.isMutable = payload.mutable;
 
       if (this.mutableStateEl) {
         this.mutableStateEl.textContent = this.isMutable ? 'Available' : 'Read only';
       }
 
-      this.allFlags = payload.flags || [];
+      this.allFlags = payload.flags;
       this.renderFlags(this.allFlags, this.isMutable);
     } catch (err) {
       if (version !== this.loadVersion) return;
@@ -335,12 +342,10 @@ export class FeatureFlagsManager {
   }
 
   async updateFlag(key: string, state: OverrideState): Promise<void> {
-    const version = this.loadVersion;
-    const { scope, scopeId } = this.buildScopeParams();
-
-    if (scope !== 'system' && !scopeId) {
-      this.toast?.error('Scope ID required for tenant/org/user scopes.');
-      await this.loadFlags();
+    if (this.saving || !this.isMutable || !this.allFlags.some(flag => flag.key === key)) return;
+    const { scope, scopeId, params } = this.buildScopeParams();
+    if (this.loadedScope !== params.toString()) {
+      this.resetResults('Apply scope to view flags.');
       return;
     }
 
@@ -356,6 +361,13 @@ export class FeatureFlagsManager {
       payload.enabled = state === 'enabled';
     }
 
+    this.saving = true;
+    this.resetResults('Saving flag…');
+    const version = this.loadVersion;
+    const controls = [this.scopeSelect, this.scopeIdInput, this.applyScopeBtn, this.refreshBtn]
+      .filter(control => control && !control.disabled);
+    controls.forEach(control => { if (control) control.disabled = true; });
+    let failed = false;
     try {
       const response = await httpRequest(this.config.apiPath, {
         method,
@@ -364,6 +376,7 @@ export class FeatureFlagsManager {
       });
 
       if (!response.ok) {
+        failed = true;
         const message = await readHTTPError(response, 'Failed to update flag.', {
           appendStatusToFallback: false,
         });
@@ -372,10 +385,16 @@ export class FeatureFlagsManager {
         this.toast?.success('Flag updated.');
       }
     } catch (err) {
+      failed = true;
       this.toast?.error('Failed to update flag.');
+    } finally {
+      this.saving = false;
+      controls.forEach(control => { if (control) control.disabled = false; });
     }
 
-    if (version === this.loadVersion) await this.loadFlags();
+    if (version !== this.loadVersion) return;
+    if (failed) this.resetResults('Could not update flag. Refresh to check the current value.');
+    else await this.loadFlags();
   }
 
   private renderFlags(flags: Flag[], mutable: boolean): void {
@@ -411,7 +430,7 @@ export class FeatureFlagsManager {
   private createFlagRows(flag: Flag, mutable: boolean): HTMLTableRowElement[] {
     const effective = flag.effective ? 'Enabled' : 'Disabled';
     const effectiveBadge = this.badge(effective, flag.effective ? 'on' : 'off');
-    const source = flag.source || 'unknown';
+    const source = flag.override?.inherited_from === 'system' ? 'System override' : flag.source || 'unknown';
     const defaultValue =
       flag.default && flag.default.set ? (flag.default.value ? 'Enabled' : 'Disabled') : '—';
 
