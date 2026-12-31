@@ -1023,7 +1023,7 @@ func contentEntryObjectValueByPath(value map[string]any, key string) (any, bool)
 
 func contentTypeSchema(contentType *admin.CMSContentType, panel *admin.Panel) map[string]any {
 	if contentType != nil && len(contentType.Schema) > 0 {
-		schema := ensureContentEntryJSONSchema(cloneAnyMap(contentType.Schema))
+		schema := ensureContentEntryJSONSchema(deepCloneAnyMap(contentType.Schema))
 		if contentEntrySchemaHasRenderableFields(schema) {
 			return schema
 		}
@@ -1039,7 +1039,7 @@ func contentTypeSchemaFromPanel(panel *admin.Panel) map[string]any {
 		return nil
 	}
 	if schema := panel.Schema().FormSchema; len(schema) > 0 {
-		normalized := ensureContentEntryJSONSchema(cloneAnyMap(schema))
+		normalized := ensureContentEntryJSONSchema(deepCloneAnyMap(schema))
 		if contentEntrySchemaHasRenderableFields(normalized) {
 			return normalized
 		}
@@ -1069,6 +1069,8 @@ func contentEntrySchemaHasRenderableFields(schema map[string]any) bool {
 	return false
 }
 
+// ensureContentEntryJSONSchema strips keywords recursively in place. Callers
+// must own the nested maps as well as the top-level schema.
 func ensureContentEntryJSONSchema(schema map[string]any) map[string]any {
 	if len(schema) == 0 {
 		return nil

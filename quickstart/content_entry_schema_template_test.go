@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"mime/multipart"
+	"reflect"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -101,6 +103,67 @@ func TestContentTypeSchemaAddsDefaultSchemaDialect(t *testing.T) {
 	}
 	if _, exists := titleProp["read_only"]; exists {
 		t.Fatalf("expected unsupported read_only keyword to be removed")
+	}
+}
+
+// Requests share the stored schemas. Preparing one form must not change them:
+// the runtime stops the whole server when two requests write to the same map.
+func TestContentTypeSchemaLeavesStoredSchemasUnchangedInParallel(t *testing.T) {
+	stored := func() map[string]any {
+		return map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"title": map[string]any{"type": "string", "readOnly": true},
+				"blocks": map[string]any{
+					"type":  "array",
+					"items": map[string]any{"oneOf": []any{map[string]any{"type": "object", "read_only": true}}},
+				},
+			},
+		}
+	}
+	contentType := &admin.CMSContentType{Schema: stored()}
+	panel := mustBuildInMemoryPanel(t, func(builder *admin.PanelBuilder) {
+		builder.FormSchema(stored())
+	})
+
+	var requests sync.WaitGroup
+	for range 8 {
+		requests.Go(func() {
+			for range 100 {
+				contentTypeSchema(contentType, nil)
+				contentTypeSchema(nil, panel)
+			}
+		})
+	}
+	requests.Wait()
+
+	want := map[string]any{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type":    "object",
+		"properties": map[string]any{
+			"title": map[string]any{"type": "string"},
+			"blocks": map[string]any{
+				"type":  "array",
+				"items": map[string]any{"oneOf": []any{map[string]any{"type": "object"}}},
+			},
+		},
+	}
+	for source, got := range map[string]map[string]any{
+		"content type": contentTypeSchema(contentType, nil),
+		"panel":        contentTypeSchema(nil, panel),
+	} {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("unexpected normalized %s schema: %#v", source, got)
+		}
+	}
+
+	for source, schema := range map[string]map[string]any{
+		"content type": contentType.Schema,
+		"panel":        panel.Schema().FormSchema,
+	} {
+		if !reflect.DeepEqual(schema, stored()) {
+			t.Errorf("expected the stored %s schema to stay unchanged, got %#v", source, schema)
+		}
 	}
 }
 
