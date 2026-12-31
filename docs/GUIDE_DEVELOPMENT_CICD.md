@@ -352,10 +352,13 @@ Before releasing, run the release regression suite and the normal quality gate:
 ```
 
 For release-specific migration or operator guidance, write the final text to
-the ignored `.release-notes.md` file. The release task includes non-empty
-content verbatim in `CHANGELOG.md` and removes the scratch file after git-cliff
-writes the changelog. Another untracked path can be selected with
-`RELEASE_NOTES_FILE=path` or `--notes path`.
+the ignored `.release-notes.md` file. The release task snapshots non-empty
+notes for `CHANGELOG.md`. It deletes the scratch file only after the atomic
+push succeeds and only if the file is still untracked and unchanged. Edits
+made during preparation remain for the next release. If two drafts collide
+during cleanup, check the recovery path printed by the command. Use
+`RELEASE_NOTES_FILE=path` or `--notes path` for another untracked regular file, or
+`--no-release-notes` to skip notes.
 
 Publish with one of:
 
@@ -365,21 +368,19 @@ Publish with one of:
 ./taskfile release major
 ```
 
-Preflight rejects tracked working-tree changes, ignores untracked files, pulls
-with fast-forward-only semantics, and requires the latest `vX.Y.Z` and
-`quickstart/vX.Y.Z` tags to identify the same version and commit. Release
-preparation exports tracked source to a transaction-owned directory outside the
-checkout before running tidy, tests or client version updates. It tests the
-publishable root and quickstart graph with workspace mode disabled, advances
-examples development metadata, and assigns the same version to
-`@goliatone/go-admin-client`. Ignored/untracked Go files and installed
-node_modules are absent from that copy. Tracked fixtures and shipped assets
-must be sufficient; preparation never fills missing inputs from the checkout.
-Only explicit version/module/client metadata is copied back after source and
-index drift checks. After release-generated files are finalized,
-the task stages the intended commit, constructs a local Go module proxy from
-that exact index, hydrates quickstart's direct root-module checksums through the
-proxy, and runs the staged quickstart module with `GOWORK=off -mod=readonly`.
+Start on a local branch with a clean index and no tracked edits. Release
+fetches the branch and tags from `origin`. If the branch is behind or has
+diverged, synchronize it before retrying. Both coordinated tags must identify
+the same version and commit.
+
+The command creates a temporary detached Git worktree at the starting commit.
+Once it reports the snapshot, you can edit or stage files in the original
+checkout. Those changes stay local. Release runs tidy and tests with
+workspace mode disabled in the detached worktree, advances the examples
+dependencies and client version, and generates the changelog. It stages only
+release metadata and builds a local Go module proxy from a fresh export of
+that index. Quickstart consumes the staged root module with
+`GOWORK=off -mod=readonly`.
 The proxy is consumed through an isolated module cache, so an older cached copy
 cannot satisfy the check. This gate catches nested-module metadata defects that
 a temporary local `replace` cannot expose; untracked files do not affect the
@@ -404,12 +405,18 @@ in `release:test` separately exercises isolated tracked preparation and proxy
 consumption. `RELEASE_TEST_FILTER` can select named shell regression cases;
 omitting it runs the complete suite, and a filter matching nothing fails.
 
-Failures before applying outputs leave the live checkout untouched. After
-application, failures before a successful atomic push restore version, changelog, module
-metadata, the index, temporary notes, release commit, and local tags. If
-automatic restoration is incomplete, the command prints and preserves the
-recovery snapshot path. If tags were pushed but GitHub asset publication failed,
-the release remains published; retry only asset publication with:
+Release verifies that the commit contains the validated tree and has the
+starting commit as its only parent. A Git hook that stages additional changes
+will stop the release. Release pushes only the branch and both coordinated
+tags atomically, even with `push.followTags` enabled. A remote branch change
+during preparation blocks the push. The temporary worktree is removed on
+success, failure or interruption. A failed push removes only the local tags
+created by this attempt.
+
+The original branch stays at its local commit. When ready, save any edits
+and run `git pull --ff-only` on that branch. If you committed more work
+during release, reconcile it with the release commit first. If the push
+succeeded but browser publication failed, retry only the assets with:
 
 ```bash
 ./taskfile release:client:publish vX.Y.Z

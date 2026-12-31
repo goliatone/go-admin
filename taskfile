@@ -1848,40 +1848,54 @@ function version:check {
     fi
 }
 
-function release:notes:has_content {
-    local file=${1}
-
-    if [ -z "${file}" ] || [ ! -f "${file}" ]; then
-        return 1
-    fi
-
-    awk 'NF { found = 1; exit } END { exit found ? 0 : 1 }' "${file}"
-}
-
 function release:notes:assert_temporary {
-    local file=${1}
-
-    if [ -z "${file}" ]; then
-        return 0
-    fi
-
-    if git ls-files --error-unmatch -- "${file}" >/dev/null 2>&1; then
+    local file=$1 tracked parent=${1%/*}
+    case "${file}" in
+        */.git|*/.git/*) echo "Cannot use Git metadata for release notes." >&2; return 1 ;;
+        "${release_root}/"*) ;;
+        *) git -C "${parent}" rev-parse --git-dir >/dev/null 2>&1 || return 0 ;;
+    esac
+    tracked=$(git -C "${parent}" --literal-pathspecs ls-files -- "${file}") || return 1
+    if [ -n "${tracked}" ]; then
         echo "Release notes file is tracked; refusing to consume it as temporary notes: ${file}" >&2
         echo "Use an ignored scratch file such as .release-notes.md, or set RELEASE_NOTES_FILE to an untracked path." >&2
         return 1
     fi
 }
 
+function release:notes:consume {
+    local file=$1 snapshot=$2 holding
+    [ -f "${file}" ] && [ ! -L "${file}" ] && cmp -s "${snapshot}" "${file}" || return 1
+    release:notes:assert_temporary "${file}" || return 1
+
+    # Claim the file by rename on the same filesystem. A save between cmp
+    # and rename must survive, as must a new draft created at the old path.
+    holding=$(mktemp "${file%/*}/.release-notes.XXXXXX") || return 1
+    if ! mv -f "${file}" "${holding}"; then
+        rm -f "${holding}"
+        return 1
+    fi
+    if [ -f "${holding}" ] && [ ! -L "${holding}" ] &&
+        release:notes:assert_temporary "${file}" && cmp -s "${snapshot}" "${holding}"; then
+        rm -f "${holding}" && return 0
+    elif [ ! -e "${file}" ] && [ ! -L "${file}" ]; then
+        mv -n "${holding}" "${file}"
+        [ -e "${holding}" ] || return 1
+    fi
+    echo "Inspect preserved release notes in ${holding}" >&2
+    return 1
+}
+
 function release:worktree:assert_clean {
-    local message=${1:-"Tracked working tree changes are present; commit or stash them before release."}
     local tracked_status
 
-    tracked_status=$(git status --porcelain --untracked-files=no) || {
+    tracked_status=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=no) || {
         echo "Unable to inspect tracked working tree state." >&2
         return 1
     }
     if [ -n "${tracked_status}" ]; then
-        printf '%s\n' "${message}" "${tracked_status}" >&2
+        echo "Tracked working tree changes are present; commit or stash them before release." >&2
+        printf '%s\n' "${tracked_status}" >&2
         return 1
     fi
 }
@@ -1904,8 +1918,8 @@ function release:tags:assert_aligned {
         return 0
     fi
 
-    root_commit=$(git rev-list -n 1 "v${root_version}") || return 1
-    quickstart_commit=$(git rev-list -n 1 "quickstart/v${quickstart_version}") || return 1
+    root_commit=$(git rev-list -n 1 "refs/tags/v${root_version}") || return 1
+    quickstart_commit=$(git rev-list -n 1 "refs/tags/quickstart/v${quickstart_version}") || return 1
     if [ "${root_commit}" != "${quickstart_commit}" ]; then
         echo "Published root and quickstart tags for v${root_version} point to different commits." >&2
         echo "Reconcile the existing tags before creating another coordinated release." >&2
@@ -1913,21 +1927,15 @@ function release:tags:assert_aligned {
     fi
 }
 
-function release:changelog:generate {
-    local release_tag=${1}
-    local release_notes_file=${2}
-    local release_notes
-
-    if release:notes:has_content "${release_notes_file}"; then
-        release:notes:assert_temporary "${release_notes_file}" || return 1
-        release_notes=$(cat "${release_notes_file}") || return 1
-        git cliff --tag "${release_tag}" --with-tag-message "${release_notes}" --output CHANGELOG.md || return 1
-        rm -f "${release_notes_file}" || return 1
-        echo "Included and removed temporary release notes: ${release_notes_file}" >&2
-        return 0
+function release:tag:create {
+    local tag=$1 message=$2 commit=$3 oid
+    git tag -a "${tag}" -m "${message}" "${commit}" >&2 || return 1
+    oid=$(git rev-parse "refs/tags/${tag}") || return 1
+    if [ "$(git rev-parse "${oid}^{commit}")" != "${commit}" ]; then
+        echo "Release tag ${tag} changed during creation." >&2
+        return 1
     fi
-
-    git cliff --tag "${release_tag}" --output CHANGELOG.md
+    printf '%s\n' "${oid}"
 }
 
 function release:transaction:backup_file {
@@ -1951,43 +1959,6 @@ function release:transaction:restore_file {
     else
         rm -f "${path}" || return 1
     fi
-}
-
-function release:transaction:backup {
-    local state_dir=${1}
-    local release_notes_file=${2}
-
-    release:transaction:backup_file "${state_dir}" version "${VERSION_FILE}" || return 1
-    release:transaction:backup_file "${state_dir}" changelog CHANGELOG.md || return 1
-    release:transaction:backup_file "${state_dir}" root_mod go.mod || return 1
-    release:transaction:backup_file "${state_dir}" root_sum go.sum || return 1
-    release:transaction:backup_file "${state_dir}" quickstart_mod quickstart/go.mod || return 1
-    release:transaction:backup_file "${state_dir}" quickstart_sum quickstart/go.sum || return 1
-    release:transaction:backup_file "${state_dir}" examples_mod examples/go.mod || return 1
-    release:transaction:backup_file "${state_dir}" examples_sum examples/go.sum || return 1
-    release:transaction:backup_file "${state_dir}" client_package pkg/client/assets/package.json || return 1
-    release:transaction:backup_file "${state_dir}" client_lock pkg/client/assets/package-lock.json || return 1
-    release:transaction:backup_file "${state_dir}" release_notes "${release_notes_file}" || return 1
-}
-
-function release:transaction:restore {
-    local state_dir=${1}
-    local release_notes_file=${2}
-    local restore_failed=0
-
-    release:transaction:restore_file "${state_dir}" version "${VERSION_FILE}" || restore_failed=1
-    release:transaction:restore_file "${state_dir}" changelog CHANGELOG.md || restore_failed=1
-    release:transaction:restore_file "${state_dir}" root_mod go.mod || restore_failed=1
-    release:transaction:restore_file "${state_dir}" root_sum go.sum || restore_failed=1
-    release:transaction:restore_file "${state_dir}" quickstart_mod quickstart/go.mod || restore_failed=1
-    release:transaction:restore_file "${state_dir}" quickstart_sum quickstart/go.sum || restore_failed=1
-    release:transaction:restore_file "${state_dir}" examples_mod examples/go.mod || restore_failed=1
-    release:transaction:restore_file "${state_dir}" examples_sum examples/go.sum || restore_failed=1
-    release:transaction:restore_file "${state_dir}" client_package pkg/client/assets/package.json || restore_failed=1
-    release:transaction:restore_file "${state_dir}" client_lock pkg/client/assets/package-lock.json || restore_failed=1
-    release:transaction:restore_file "${state_dir}" release_notes "${release_notes_file}" || restore_failed=1
-
-    return "${restore_failed}"
 }
 
 function release:transaction:cleanup {
@@ -2032,130 +2003,24 @@ function release:source:assert_external {
     }
 }
 
-function release:source:fingerprint {
-    local root=${1}
-    local path=${2}
-    local target="${root}/${path}"
-    local parent
-    local link
-    local count=0
-    local executable=0
-    # Resolve symlinks without following a tracked input outside the copy.
-    while :; do
-        parent=$(cd "$(dirname "${target}")" && pwd -P) || return 1
-        target="${parent}/$(basename "${target}")"
-        case "${target}" in
-            "${root}/"*) ;;
-            *) echo "Release source escapes its isolated tree: ${path}" >&2; return 1 ;;
-        esac
-        [ -L "${target}" ] || break
-        count=$((count + 1))
-        [ "${count}" -le 40 ] || return 1
-        link=$(readlink "${target}") || return 1
-        case "${link}" in
-            /*) target=${link} ;;
-            *) target="${parent}/${link}" ;;
-        esac
-    done
-    [ -e "${target}" ] || return 1
-    if [ -L "${root}/${path}" ]; then
-        link=$(readlink "${root}/${path}") || return 1
-        printf 'link '
-        printf '%s' "${link}" | git hash-object --stdin
-    else
-        [ -f "${target}" ] || return 1
-        [ ! -x "${target}" ] || executable=1
-        printf 'file %s ' "${executable}"
-        git hash-object --no-filters "${target}"
-    fi
-}
-
-function release:source:capture {
-    local state_dir=${1}
-    local source_dir="${state_dir}/prepared-source"
-    local entry
-    local path
-    release:source:assert_external "${state_dir}" || return 1
-    [ ! -e "${source_dir}" ] || return 1
-    mkdir "${source_dir}" || return 1
-    git ls-files --stage -z > "${state_dir}/source-index" || return 1
+# Inspect only special entries. Regular file changes are checked by the
+# detached worktree's own index, without hashing each file in a subprocess.
+function release:worktree:check_paths {
+    local entry path target
+    git ls-files --stage -z > "${1}/entries" || return 1
     while IFS= read -r -d '' entry; do
         case "${entry}" in
             160000\ *) echo "Release source cannot depend on an external submodule." >&2; return 1 ;;
+            120000\ *)
+                path=${entry#*$'\t'}
+                target=$(realpath "./${path}") || return 1
+                case "${target}" in
+                    "${PWD}/"*) ;;
+                    *) echo "Release symlink escapes its worktree: ${path}" >&2; return 1 ;;
+                esac
+                ;;
         esac
-    done < "${state_dir}/source-index"
-    git checkout-index --all --prefix="${source_dir}/" || return 1
-    if [ -f "${source_dir}/quickstart/go.mod" ]; then
-        : > "${state_dir}/quickstart-module.present" || return 1
-    fi
-    if [ -f "${source_dir}/examples/go.mod" ]; then
-        : > "${state_dir}/examples-module.present" || return 1
-    fi
-    git ls-files -z > "${state_dir}/source-paths" || return 1
-    : > "${state_dir}/source-hashes" || return 1
-    while IFS= read -r -d '' path; do
-        release:source:fingerprint "${source_dir}" "${path}" >> "${state_dir}/source-hashes" || return 1
-    done < "${state_dir}/source-paths"
-}
-
-function release:source:mutable {
-    local path=${1}
-    case "${path}" in
-        go.mod|go.sum|quickstart/go.mod|quickstart/go.sum|examples/go.mod|examples/go.sum)
-            return 0 ;;
-        pkg/client/assets/package.json|pkg/client/assets/package-lock.json)
-            [ "${release_client_enabled:-0}" -eq 1 ]; return $? ;;
-    esac
-    [ "${path}" = "${release_source_version_path:-${VERSION_FILE#./}}" ]
-}
-
-function release:source:assert_prepared {
-    local state_dir=${1}
-    local source_dir=${2:-${1}/prepared-source}
-    local allow_changelog=${3:-0}
-    local path
-    local expected
-    local actual
-    while IFS= read -r -d '' path; do
-        IFS= read -r expected <&3 || return 1
-        release:source:mutable "${path}" && continue
-        if [ "${allow_changelog}" -eq 1 ] && [ "${path}" = CHANGELOG.md ]; then
-            continue
-        fi
-        actual=$(release:source:fingerprint "${source_dir}" "${path}") || return 1
-        if [ "${actual}" != "${expected}" ]; then
-            echo "Release preparation changed a source file: ${path}" >&2
-            return 1
-        fi
-    done < "${state_dir}/source-paths" 3< "${state_dir}/source-hashes"
-}
-
-function release:source:assert_current {
-    local state_dir=${1}
-    [ "$(git rev-parse HEAD)" = "${release_original_head}" ] || return 1
-    release:source:assert_index "${state_dir}" || return 1
-    release:worktree:assert_clean "Tracked release inputs changed during isolated preparation."
-}
-
-function release:source:assert_index {
-    local state_dir=${1}
-    git ls-files --stage -z > "${state_dir}/current-index" || return 1
-    if ! cmp -s "${state_dir}/source-index" "${state_dir}/current-index"; then
-        echo "The release index changed during isolated preparation." >&2
-        return 1
-    fi
-}
-
-function release:source:assert_staged {
-    local state_dir=${1}
-    local path
-    git diff --cached --name-only -z > "${state_dir}/staged-paths" || return 1
-    while IFS= read -r -d '' path; do
-        [ "${path}" = CHANGELOG.md ] && continue
-        release:source:mutable "${path}" && continue
-        echo "Unexpected staged release output: ${path}" >&2
-        return 1
-    done < "${state_dir}/staged-paths"
+    done < "${1}/entries"
 }
 
 function release:source:tool_path {
@@ -2172,17 +2037,6 @@ function release:source:tool_path {
         result="${result:+${result}:}${entry}"
     done
     printf '%s\n' "${result}"
-}
-
-function release:version:next {
-    local level=${1}
-    local state_dir=${2}
-    local VERSION_FILE="${state_dir}/next-version"
-    if [ -f "${state_dir}/version.present" ]; then
-        cp -p "${state_dir}/version.data" "${VERSION_FILE}" || return 1
-    fi
-    version:sync_from_tags || return 1
-    version:bump "${level}"
 }
 
 # Release validation owns build/test selection, including values persisted by
@@ -2203,110 +2057,73 @@ function release:go:test {
 
 function release:source:prepare {
     local tag=${1}
-    local state_dir=${2}
-    local source_dir="${state_dir}/prepared-source"
-    local tool_path
-    tool_path=$(release:source:tool_path) || return 1
-    (
-        export PATH="${tool_path}"
-        export GOWORK=off
-        cd "${source_dir}" || exit 1
-        # Version history is queried in the original checkout; only the result
-        # is written here. Custom VERSION_FILE paths still apply at copy-back.
-        printf '%s\n' "${tag}" > "${state_dir}/prepared-version" || exit 1
-        if [ -n "${release_source_version_path:-}" ] && [ -f "${release_source_version_path}" ]; then
-            [ ! -L "${release_source_version_path}" ] || exit 1
-            printf '%s\n' "${tag}" > "${release_source_version_path}" || exit 1
-        fi
-        if [ "${release_client_enabled:-0}" -eq 1 ]; then
-            release:client:version:set "${tag}" || exit 1
-        fi
-        if [ -f "${state_dir}/quickstart-module.present" ]; then
-            [ -f quickstart/go.mod ] || exit 1
-            quickstart:sync "${tag}" || exit 1
-        else
-            release:go mod tidy || exit 1
-            release:go:test || exit 1
-        fi
-        if [ -f "${state_dir}/examples-module.present" ]; then
-            [ -f examples/go.mod ] || exit 1
-            examples:sync "${tag}" || exit 1
-        fi
-    ) || return 1
-    release:source:assert_prepared "${state_dir}"
+    version:set "${tag}" || return 1
+    if [ "${release_client_enabled:-0}" -eq 1 ]; then
+        release:client:version:set "${tag}" || return 1
+    fi
+    if [ -f quickstart/go.mod ]; then
+        quickstart:sync "${tag}" || return 1
+    else
+        release:go mod tidy || return 1
+        release:go:test || return 1
+    fi
+    examples:sync "${tag}"
 }
 
-function release:source:apply {
-    local state_dir=${1}
-    local source_dir="${state_dir}/prepared-source"
-    local path
-    local paths=(go.mod go.sum)
-    if [ -f "${state_dir}/quickstart-module.present" ]; then
-        paths+=(quickstart/go.mod quickstart/go.sum)
-    fi
-    if [ -f "${state_dir}/examples-module.present" ]; then
-        paths+=(examples/go.mod examples/go.sum)
-    fi
+function release:stage {
+    local module sum path
+    local paths=("${VERSION_FILE}" CHANGELOG.md go.mod)
+    for module in quickstart examples; do
+        if [ -f "${module}/go.mod" ]; then
+            paths+=("${module}/go.mod")
+        fi
+    done
+    for sum in go.sum quickstart/go.sum examples/go.sum; do
+        if [ -f "${sum}" ]; then
+            paths+=("${sum}")
+        fi
+    done
     if [ "${release_client_enabled:-0}" -eq 1 ]; then
         paths+=(pkg/client/assets/package.json pkg/client/assets/package-lock.json)
     fi
-    # Check every prepared output before the first write. Source changes never
-    # expand this list, and symlink outputs cannot read outside the copy.
     for path in "${paths[@]}"; do
-        [ ! -L "${source_dir}/${path}" ] && [ ! -L "${path}" ] || return 1
-        if [ -e "${source_dir}/${path}" ]; then
-            [ -f "${source_dir}/${path}" ] || return 1
-            release:source:fingerprint "${source_dir}" "${path}" >/dev/null || return 1
-        elif [ -e "${path}" ] && [[ "${path}" != */go.sum && "${path}" != go.sum ]]; then
-            echo "Prepared release output is missing: ${path}" >&2
+        if [ ! -f "${path}" ] || [ -L "${path}" ]; then
+            echo "Expected a regular release output: ${path}" >&2
             return 1
         fi
     done
-    [ -f "${state_dir}/prepared-version" ] && [ ! -L "${VERSION_FILE}" ] || return 1
-    cp -p "${state_dir}/prepared-version" "${VERSION_FILE}" || return 1
-    for path in "${paths[@]}"; do
-        if [ -f "${source_dir}/${path}" ]; then
-            cp -p "${source_dir}/${path}" "${path}" || return 1
-        elif [ -f "${path}" ]; then
-            rm -f "${path}" || return 1
-        fi
-    done
+    git diff --cached --quiet HEAD -- || {
+        echo "Unexpected staged changes during release preparation." >&2
+        return 1
+    }
+    git --literal-pathspecs add -- "${paths[@]}" || return 1
+    # Any remaining tracked change is outside the release metadata.
+    git diff --exit-code --name-status -- >&2
 }
 
 function release:transaction:finish {
     local status=${1}
-    local rollback_failed=0
-
     trap - EXIT HUP INT TERM
 
-    if [ "${status}" -ne 0 ] && [ "${release_remote_published:-0}" -ne 1 ] && [ "${release_inputs_applied:-1}" -eq 1 ]; then
-        if [ "${release_quickstart_tag_created:-0}" -eq 1 ]; then
-            git tag -d "${quickstart_tag}" >/dev/null 2>&1 || rollback_failed=1
+    if [ "${release_remote_published}" -eq 0 ]; then
+        # Tags are shared across worktrees. Delete only the objects we created.
+        if [ -n "${quickstart_tag_oid}" ]; then
+            git update-ref -d "refs/tags/${quickstart_tag}" "${quickstart_tag_oid}" || status=1
         fi
-        if [ "${release_root_tag_created:-0}" -eq 1 ]; then
-            git tag -d "${release_tag}" >/dev/null 2>&1 || rollback_failed=1
+        if [ -n "${release_tag_oid}" ]; then
+            git update-ref -d "refs/tags/${release_tag}" "${release_tag_oid}" || status=1
         fi
-        # The index may have changed even when git commit failed, so reset it on
-        # every transactional failure. The preflight guarantees the tracked index began clean.
-        git reset --mixed "${release_original_head}" >/dev/null 2>&1 || rollback_failed=1
-        release:transaction:restore "${release_state_dir}" "${release_notes_file}" || rollback_failed=1
-        if [ "${rollback_failed}" -eq 0 ]; then
-            echo "Release failed; restored the pre-release working state." >&2
-        else
-            echo "Release failed and automatic rollback was incomplete; inspect the working tree and local release tags." >&2
-            echo "Recovery snapshot preserved at: ${release_state_dir}" >&2
-        fi
-    elif [ "${status}" -ne 0 ] && [ "${release_remote_published:-0}" -eq 1 ]; then
-        echo "Release tags were pushed, but GitHub Release asset publication failed." >&2
-        echo "The local release commit and tags were preserved. Retry with:" >&2
+    elif [ "${status}" -ne 0 ] && [ "${release_client_enabled}" -eq 1 ]; then
+        echo "Release tags were pushed. Retry browser asset publication with:" >&2
         echo "  ./taskfile release:client:publish ${release_tag}" >&2
-    elif [ "${status}" -ne 0 ]; then
-        echo "Release preparation failed before applying live release outputs." >&2
     fi
 
-    if [ "${status}" -eq 0 ] || [ "${rollback_failed}" -eq 0 ]; then
-        release:transaction:cleanup "${release_state_dir}"
+    cd "${release_root}" || exit 1
+    if [ -e "${release_tree}/.git" ] && ! git worktree remove --force "${release_tree}"; then
+        echo "Could not remove release worktree. Inspect ${release_state_dir}" >&2
+        exit 1
     fi
+    release:transaction:cleanup "${release_state_dir}" || exit 1
     exit "${status}"
 }
 
@@ -2367,6 +2184,7 @@ function release:client:prepare {
 function release:client:prepare_tag {
     local tag=${1}
     local destination=${2}
+    local expected_commit=${3:-}
     local version=${tag#v}
     local root_commit
     local quickstart_commit
@@ -2386,13 +2204,13 @@ function release:client:prepare_tag {
     mkdir -p "${destination}" || return 1
     destination=$(cd "${destination}" && pwd -P) || return 1
 
-    root_commit=$(git rev-list -n 1 "${tag}") || return 1
-    quickstart_commit=$(git rev-list -n 1 "quickstart/${tag}") || return 1
+    root_commit=$(git rev-list -n 1 "refs/tags/${tag}") || return 1
+    quickstart_commit=$(git rev-list -n 1 "refs/tags/quickstart/${tag}") || return 1
     if ! [[ "${root_commit}" =~ ^[a-f0-9]{40,64}$ ]] || ! [[ "${quickstart_commit}" =~ ^[a-f0-9]{40,64}$ ]]; then
         echo "coordinated release tags must resolve to full hexadecimal commit ids" >&2
         return 1
     fi
-    if [ "${root_commit}" != "${quickstart_commit}" ]; then
+    if [ "${root_commit}" != "${quickstart_commit}" ] || [ "${root_commit}" != "${expected_commit:-${root_commit}}" ]; then
         echo "${tag} and quickstart/${tag} do not identify the same source commit" >&2
         return 1
     fi
@@ -2401,7 +2219,7 @@ function release:client:prepare_tag {
     archive="${workspace}/source.tar"
     source_dir="${workspace}/source"
     mkdir -p "${source_dir}" || { rm -rf "${workspace}"; return 1; }
-    git archive --format=tar --output="${archive}" "${tag}" || status=$?
+    git archive --format=tar --output="${archive}" "${root_commit}" || status=$?
     if [ "${status}" -eq 0 ]; then
         tar -xf "${archive}" -C "${source_dir}" || status=$?
     fi
@@ -2450,7 +2268,7 @@ function release:client:publish {
     }
     release:client:preflight || return 1
     assets_dir=$(mktemp -d "${TMPDIR:-/tmp}/go-admin-client-release-assets.XXXXXX") || return 1
-    release:client:prepare_tag "${tag}" "${assets_dir}" >/dev/null || { rm -rf "${assets_dir}"; return 1; }
+    release:client:prepare_tag "${tag}" "${assets_dir}" "${2:-}" >/dev/null || { rm -rf "${assets_dir}"; return 1; }
     if ! gh release view "${tag}" >/dev/null 2>&1; then
         gh release create "${tag}" --verify-tag --title "${tag}" --generate-notes || { rm -rf "${assets_dir}"; return 1; }
     fi
@@ -2670,6 +2488,15 @@ function release:test {
 ## @arg 1 {string} [level=patch]
 ##        Accepted major, minor, patch
 function release {
+    # The CLI process must own the traps. Only isolate the shell when sourced.
+    if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+        _release "$@"
+    else
+        ( _release "$@" )
+    fi
+}
+
+function _release {
     local tag
     local level
     local message
@@ -2678,22 +2505,16 @@ function release {
     local current_branch
     local release_notes_file
     local release_notes_enabled
-    local release_state_dir
-    local release_original_head
-    local release_root_tag_created
-    local release_quickstart_tag_created
-    local release_remote_published
-    local release_client_enabled
-    local release_inputs_applied=0
-    local release_source_version_path
-    local release_version_parent
+    local release_root release_tree release_state_dir release_original_head remote_head
+    local release_tag_oid="" quickstart_tag_oid="" release_notes=""
+    local release_remote_published=0 release_client_enabled=0
+    local validated_tree release_commit cancelled=0
+    local VERSION_FILE="${VERSION_FILE}"
 
     level=""
     message=""
     release_notes_file="${RELEASE_NOTES_FILE:-.release-notes.md}"
     release_notes_enabled=1
-    release_remote_published=0
-    release_client_enabled=0
 
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
@@ -2746,124 +2567,121 @@ function release {
 
     level=${level:-"patch"}
 
-    # Validate inputs before any operation that can advance the local branch.
-    release:worktree:assert_clean || return 1
-
-    # Fetch all changes from origin
-    git fetch --all --tags || return 1
-
-    current_branch=$(git symbolic-ref --short HEAD) || {
+    # Pin the branch and its commit once. Never pull, stage or reset in the
+    # invoking checkout, even when another writer moves its HEAD later.
+    if [ -n "${GIT_INDEX_FILE:-}${GIT_WORK_TREE:-}${GIT_DIR:-}" ]; then
+        echo "Release requires a normal Git checkout without repository or index overrides." >&2
+        return 1
+    fi
+    release_root=$(pwd -P) || return 1
+    current_branch=$(git symbolic-ref HEAD) || {
         echo "Release must run from a local branch, not a detached HEAD." >&2
         return 1
     }
-
-    # Keep the local branch current without rewriting local release commits.
-    git pull --ff-only --tags || return 1
-
-    # Pull hooks or concurrent local changes must not alter release inputs.
+    current_branch=${current_branch#refs/heads/}
+    release_original_head=$(git rev-parse "refs/heads/${current_branch}") || return 1
     release:worktree:assert_clean || return 1
+    git fetch --tags origin "refs/heads/${current_branch}:refs/remotes/origin/${current_branch}" || return 1
+    remote_head=$(git rev-parse "refs/remotes/origin/${current_branch}") || return 1
+    git merge-base --is-ancestor "${remote_head}" "${release_original_head}" || {
+        echo "Synchronize ${current_branch} with origin before releasing." >&2
+        return 1
+    }
     release:tags:assert_aligned || return 1
-    if release:client:enabled && git ls-files --error-unmatch -- \
-        pkg/client/assets/package.json pkg/client/assets/scripts/prepare-release-assets.mjs >/dev/null 2>&1; then
-        release_client_enabled=1
-        release:client:preflight || return 1
-    fi
-
-    release_state_dir=$(release:state:create) || return 1
-    release_version_parent=$(cd "$(dirname "${VERSION_FILE}")" && pwd -P) || {
-        release:transaction:cleanup "${release_state_dir}"
-        return 1
-    }
-    release_source_version_path="${release_version_parent}/$(basename "${VERSION_FILE}")"
-    case "${release_source_version_path}" in
-        "$(pwd -P)/"*) release_source_version_path=${release_source_version_path#"$(pwd -P)/"} ;;
-        *) release_source_version_path="" ;;
+    VERSION_FILE=${VERSION_FILE#"${release_root}/"}
+    case "/${VERSION_FILE}/" in
+        //*|*/../*|*/.git/*) echo "VERSION_FILE must be inside the repository." >&2; return 1 ;;
     esac
-    release_original_head=$(git rev-parse HEAD) || {
-        release:transaction:cleanup "${release_state_dir}"
-        return 1
-    }
-    release_root_tag_created=0
-    release_quickstart_tag_created=0
-    release:transaction:backup "${release_state_dir}" "${release_notes_file}" || {
-        release:transaction:cleanup "${release_state_dir}"
-        return 1
-    }
 
-    (
+    release_state_dir=$(release:state:create) || exit 1
+    release_tree="${release_state_dir}/source"
     trap 'release:transaction:finish "$?"' EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    # Capture tracked inputs before any release Go discovery or metadata writes.
-    release:source:capture "${release_state_dir}" || exit 1
-    tag=$(release:version:next "${level}" "${release_state_dir}") || exit 1
+    if [ "${release_notes_enabled}" -eq 1 ] && [ -f "${release_notes_file}" ]; then
+        [ ! -L "${release_notes_file}" ] || { echo "Release notes must not be a symlink." >&2; exit 1; }
+        release_notes_file=$(cd -P -- "$(dirname -- "${release_notes_file}")" && pwd -P)/${release_notes_file##*/} || exit 1
+        release:notes:assert_temporary "${release_notes_file}" || exit 1
+        cp "${release_notes_file}" "${release_state_dir}/notes" || exit 1
+        release_notes=$(cat "${release_state_dir}/notes") || exit 1
+        [[ "${release_notes}" =~ [^[:space:]] ]] || release_notes=""
+    fi
+
+    PATH=$(release:source:tool_path) || exit 1
+    export PATH TMPDIR="${release_state_dir}"
+    git worktree add --detach "${release_tree}" "${release_original_head}" || exit 1
+    cd -P "${release_tree}" || exit 1
+    release:worktree:check_paths "${release_state_dir}" || exit 1
+    if release:client:enabled; then
+        release_client_enabled=1
+        release:client:preflight || exit 1
+    fi
+
+    version:sync_from_tags || exit 1
+    tag=$(version:bump "${level}") || exit 1
     release_tag="v${tag}"
     quickstart_tag="quickstart/v${tag}"
+    message=${message:-"New ${level} release: ${release_tag}"}
 
-    if git rev-parse -q --verify "refs/tags/${release_tag}" >/dev/null; then
-        echo "Release tag already exists: ${release_tag}" >&2
-        exit 1
-    fi
-
-    if git rev-parse -q --verify "refs/tags/${quickstart_tag}" >/dev/null; then
-        echo "Quickstart release tag already exists: ${quickstart_tag}" >&2
-        exit 1
-    fi
-
-    # Set message: default to New major|minor|patch release: vx.x.x
-    message=${message:-"New ${level} release: v${tag}"}
-
-    release:source:prepare "${tag}" "${release_state_dir}" || exit 1
-    release:source:assert_current "${release_state_dir}" || exit 1
-    release_inputs_applied=1
-    release:source:apply "${release_state_dir}" || exit 1
-
-    # Generate changelog before tagging so release tags include their notes.
-    if [ "${release_notes_enabled}" -eq 1 ]; then
-        release:changelog:generate "${release_tag}" "${release_notes_file}" || exit 1
+    release:source:prepare "${tag}" || exit 1
+    if [ -n "${release_notes}" ]; then
+        git cliff --tag "${release_tag}" --with-tag-message "${release_notes}" --output CHANGELOG.md || exit 1
     else
         git cliff --tag "${release_tag}" --output CHANGELOG.md || exit 1
     fi
 
-    release:source:assert_prepared "${release_state_dir}" "$(pwd -P)" 1 || exit 1
-    release:source:assert_index "${release_state_dir}" || exit 1
-
-    # Stage the exact release tree, then prove quickstart against a local proxy
-    # generated from that staged root module before any release tag exists.
-    git add "${VERSION_FILE}" CHANGELOG.md go.mod go.sum || exit 1
-    if [ -f "${release_state_dir}/quickstart-module.present" ]; then
-        git add quickstart/go.mod quickstart/go.sum || exit 1
-    fi
-    if [ -f "${release_state_dir}/examples-module.present" ]; then
-        git add examples/go.mod examples/go.sum || exit 1
-    fi
-    if [ "${release_client_enabled}" -eq 1 ]; then
-        git add pkg/client/assets/package.json pkg/client/assets/package-lock.json || exit 1
-    fi
+    release:stage || exit 1
+    validated_tree=$(git write-tree) || exit 1
     release:modules:validate "${release_tag}" "${release_state_dir}" || exit 1
-    if [ -f "${release_state_dir}/quickstart-module.present" ]; then
-        git add quickstart/go.sum || exit 1
+    if [ "$(git write-tree)" != "${validated_tree}" ]; then
+        echo "Release index changed while being validated." >&2
+        exit 1
     fi
-    release:source:assert_staged "${release_state_dir}" || exit 1
-    git commit -m "Bump version: v${tag}" || exit 1
+    if [ -f quickstart/go.sum ]; then
+        git add -- quickstart/go.sum || exit 1
+        validated_tree=$(git write-tree) || exit 1
+    fi
+    if git symbolic-ref -q HEAD || [ "$(git rev-parse HEAD)" != "${release_original_head}" ]; then
+        echo "Release worktree moved off the pinned detached commit." >&2
+        exit 1
+    fi
+    git commit -m "Bump version: ${release_tag}" || exit 1
+    release_commit=$(git rev-parse HEAD) || exit 1
+    if [ "$(git show -s --format='%T %P' "${release_commit}")" != "${validated_tree} ${release_original_head}" ]; then
+        echo "Release commit differs from the validated tree or its pinned parent." >&2
+        exit 1
+    fi
 
-    # Create a new tag
-    git tag -a "${release_tag}" -m "${message}" || exit 1
-    release_root_tag_created=1
-    git tag -a "${quickstart_tag}" -m "Quickstart release: v${tag}" || exit 1
-    release_quickstart_tag_created=1
+    # Record the outcome of each shared ref change before handling a signal.
+    trap 'cancelled=129' HUP
+    trap 'cancelled=130' INT
+    trap 'cancelled=143' TERM
+    release_tag_oid=$(release:tag:create "${release_tag}" "${message}" "${release_commit}") || exit 1
+    [ "${cancelled}" -eq 0 ] || exit "${cancelled}"
+    quickstart_tag_oid=$(release:tag:create "${quickstart_tag}" "Quickstart release: ${release_tag}" "${release_commit}") || exit 1
+    [ "${cancelled}" -eq 0 ] || exit "${cancelled}"
 
-    # Push branch and release tags together so the remote is not left half-published.
-    git push --atomic origin "HEAD:${current_branch}" \
-        "refs/tags/${release_tag}" \
-        "refs/tags/${quickstart_tag}" || exit 1
+    # The ancestry check above guarantees a fast-forward. Require the same
+    # remote tip, including when the branch was rewound or deleted meanwhile.
+    git push --atomic --no-follow-tags "--force-with-lease=refs/heads/${current_branch}:${remote_head}" origin \
+        "${release_commit}:refs/heads/${current_branch}" "${release_tag_oid}:refs/tags/${release_tag}" \
+        "${quickstart_tag_oid}:refs/tags/${quickstart_tag}" || exit 1
     release_remote_published=1
-    if [ "${release_client_enabled}" -eq 1 ]; then
-        release:client:publish "${release_tag}" || exit 1
+    echo "Published ${release_tag}. Local ${current_branch} was not advanced. Synchronize when ready."
+    if [ -n "${release_notes}" ]; then
+        release:notes:consume "${release_notes_file}" "${release_state_dir}/notes" ||
+            echo "Published notes changed or could not be safely removed: ${release_notes_file}" >&2
     fi
-    )
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    [ "${cancelled}" -eq 0 ] || exit "${cancelled}"
+    if [ "${release_client_enabled}" -eq 1 ]; then
+        release:client:publish "${release_tag}" "${release_commit}" || exit 1
+    fi
+    exit 0
 }
 
 ##########################################

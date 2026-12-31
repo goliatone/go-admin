@@ -21,18 +21,6 @@ trap cleanup EXIT
 # shellcheck disable=SC1091
 source "${repo_root}/taskfile"
 
-# Keep the production artifact gate available for the real isolated graph check.
-eval "$(declare -f release:modules:validate | sed '1s/release:modules:validate/test_release_modules_validate_real/')"
-
-# Synthetic release fixtures exercise orchestration and rollback without the
-# repository's full publishable asset tree. The Go releasecheck tests cover the
-# real local-proxy artifact implementation; this override records invocation.
-function release:modules:validate {
-    if [ -n "${RELEASE_MODULE_VALIDATION_LOG:-}" ]; then
-        printf '%s %s\n' "${1}" "${2}" >> "${RELEASE_MODULE_VALIDATION_LOG}"
-    fi
-}
-
 function assert_file_content {
     local path=$1
     local expected=$2
@@ -48,12 +36,15 @@ function assert_file_content {
 function test_track_release_source {
     (
         cd "${1}" || exit 1
-        command git init -q || exit 1
+        command git init -q -b main || exit 1
+        command git config user.name ReleaseFixture
+        command git config user.email release@example.invalid
+        command git config commit.gpgsign false
+        command git config tag.gpgSign false
         # Notes are intentionally untracked, just as in the real checkout.
         printf '.release-notes.md\nevidence/\nnode_modules/\n' > .gitignore
         command git add -- . || exit 1
-        command git -c user.name=ReleaseFixture -c user.email=release@example.invalid \
-            -c commit.gpgsign=false commit -qm baseline
+        command git commit -qm "feat: fixture baseline"
     )
 }
 
@@ -122,7 +113,7 @@ function test_release_source_isolation {
     test_track_release_source "${source_fixture}"
     (
         cd "${source_fixture}" || exit 1
-        release:source:capture "${clean_state}"
+        git worktree add --detach "${clean_state}/source" HEAD
         mkdir -p evidence/baseline node_modules/dependency
         printf 'package broken\nvar _ MissingSnapshotType\n' > evidence/baseline/snapshot.go
         printf 'package broken\nimport _ "scratch.invalid/dependency"\n' > node_modules/dependency/dependency.go
@@ -132,54 +123,45 @@ function test_release_source_isolation {
         printf 'invalid untracked examples module\n' > examples/go.mod
         printf 'invalid untracked client package\n' > pkg/client/assets/package.json
         printf 'untracked client script\n' > pkg/client/assets/scripts/prepare-release-assets.mjs
-        release:source:capture "${dirty_state}"
-        cmp "${clean_state}/source-hashes" "${dirty_state}/source-hashes"
-        [ ! -e "${dirty_state}/prepared-source/evidence" ]
-        [ ! -e "${dirty_state}/prepared-source/node_modules" ]
-        [ ! -e "${dirty_state}/prepared-source/scratch.go" ]
-        [ ! -e "${dirty_state}/prepared-source/go.work" ]
-        [ ! -e "${dirty_state}/examples-module.present" ]
-        [ ! -e "${dirty_state}/prepared-source/pkg/client/assets/package.json" ]
-        release_source_version_path=.version
-        release_client_enabled=0
-        release:source:prepare 0.1.1 "${clean_state}"
-        release:source:prepare 0.1.1 "${dirty_state}"
-        cmp "${clean_state}/prepared-source/go.mod" "${dirty_state}/prepared-source/go.mod"
+        git worktree add --detach "${dirty_state}/source" HEAD
+        [ ! -e "${dirty_state}/source/evidence" ]
+        [ ! -e "${dirty_state}/source/node_modules" ]
+        [ ! -e "${dirty_state}/source/scratch.go" ]
+        [ ! -e "${dirty_state}/source/go.work" ]
+        [ ! -e "${dirty_state}/source/examples/go.mod" ]
+        [ ! -e "${dirty_state}/source/pkg/client/assets/package.json" ]
+        for state in "${clean_state}" "${dirty_state}"; do
+            (cd "${state}/source" && release:source:prepare 0.1.1)
+        done
+        cmp "${clean_state}/source/go.mod" "${dirty_state}/source/go.mod"
         assert_file_content .version 0.1.0
         assert_file_content fixture.txt 'retained fixture'
-        (cd "${dirty_state}/prepared-source" && GOWORK=off go list -mod=readonly ./...) > "${dirty_state}/packages"
+        (cd "${dirty_state}/source" && GOWORK=off go list -mod=readonly ./...) > "${dirty_state}/packages"
         assert_file_content "${dirty_state}/packages" github.com/goliatone/go-admin
         for state in "${clean_state}" "${dirty_state}"; do
             (
+                git -C "${state}/source" add -- .version go.mod
+                git -C "${state}/source" checkout-index --all --prefix="${state}/module-source/"
                 cd "${repo_root}" || exit 1
                 GOWORK=off go run -mod=readonly -buildvcs=false ./cmd/go-admin-release-check \
-                    -module-root "${state}/prepared-source" -version v0.1.1 -module-proxy "${state}/proxy"
+                    -module-root "${state}/module-source" -version v0.1.1 -module-proxy "${state}/proxy"
             )
         done
         cmp "${clean_state}/proxy/github.com/goliatone/go-admin/@v/v0.1.1.zip" \
             "${dirty_state}/proxy/github.com/goliatone/go-admin/@v/v0.1.1.zip"
-        rm "${dirty_state}/prepared-source/pkg/client/assets/dist/console/index.js"
+        rm "${dirty_state}/module-source/pkg/client/assets/dist/console/index.js"
         if (
             cd "${repo_root}" || exit 1
             GOWORK=off go run -mod=readonly -buildvcs=false ./cmd/go-admin-release-check \
-                -module-root "${dirty_state}/prepared-source" -version v0.1.1
+                -module-root "${dirty_state}/module-source" -version v0.1.1
         ); then
             echo "release accepted a missing shipped asset" >&2; exit 1
         fi
-        cp "${clean_state}/prepared-source/pkg/client/assets/dist/console/index.js" \
-            "${dirty_state}/prepared-source/pkg/client/assets/dist/console/index.js"
-
-        printf 'unexpected mutation\n' > "${dirty_state}/prepared-source/fixture.txt"
-        if release:source:assert_prepared "${dirty_state}"; then
-            echo "release accepted a changed tracked fixture" >&2; exit 1
-        fi
-        rm "${dirty_state}/prepared-source/fixture.txt"
-        if release:source:assert_prepared "${dirty_state}"; then
-            echo "release accepted a missing tracked fixture" >&2; exit 1
-        fi
+        git worktree remove --force "${clean_state}/source"
+        git worktree remove --force "${dirty_state}/source"
         ln -s "${fixture_root}" escaping-link
-        command git add -- escaping-link
-        if release:source:capture "${escape_state}"; then
+        git add -- escaping-link
+        if release:worktree:check_paths "${escape_state}"; then
             echo "release accepted an escaping tracked symlink" >&2; exit 1
         fi
         mkdir tmp
@@ -417,149 +399,19 @@ function test_repository_module_boundaries {
 }
 
 function test_real_quickstart_sync {
-    local snapshot_dir="${fixture_root}/real-quickstart-sync"
     local state_dir="${fixture_root}/real-isolated-release"
-    local path
-
-    mkdir -p "${snapshot_dir}/quickstart" "${state_dir}"
-    for path in go.mod go.sum quickstart/go.mod quickstart/go.sum; do
-        cp "${repo_root}/${path}" "${snapshot_dir}/${path}"
-    done
-
+    mkdir "${state_dir}"
+    # Use a disposable Git directory too. Never register a worktree in the
+    # maintained repository or compare live files another editor may change.
+    git clone -q --shared --no-checkout "${repo_root}" "${state_dir}/repo"
+    git -C "${state_dir}/repo" worktree add --detach "${state_dir}/source" HEAD
     (
-        cd "${repo_root}" || exit 1
-        release_source_version_path=.version
-        release_client_enabled=0
-        release:source:capture "${state_dir}" || exit 1
-        release:source:prepare 0.999.0 "${state_dir}" || exit 1
-        # Only this disposable tree gets an index. The maintained checkout is
-        # neither staged nor committed, even when its working sources are dirty.
-        cd "${state_dir}/prepared-source" || exit 1
-        command git init -q || exit 1
-        # These paths were tracked in the source, even when current ignore rules match.
-        command git add -f --pathspec-from-file="${state_dir}/source-paths" --pathspec-file-nul || exit 1
-        for path in go.sum quickstart/go.sum examples/go.sum; do
-            [ ! -f "${path}" ] || command git add -- "${path}" || exit 1
-        done
-        test_release_modules_validate_real v0.999.0 "${state_dir}"
+        cd "${state_dir}/source" || exit 1
+        release:worktree:check_paths "${state_dir}"
+        release:source:prepare 0.999.0
+        release:stage
+        release:modules:validate v0.999.0 "${state_dir}"
     )
-
-    for path in go.mod go.sum quickstart/go.mod quickstart/go.sum; do
-        if ! cmp -s "${repo_root}/${path}" "${snapshot_dir}/${path}"; then
-            echo "quickstart sync check did not restore ${path}" >&2
-            return 1
-        fi
-    done
-}
-
-function test_release_rechecks_tracked_status {
-    local source_fixture="${fixture_root}/tracked-status"
-    local state="${fixture_root}/tracked-status-state"
-    mkdir -p "${source_fixture}" "${state}"
-    printf 'original\n' > "${source_fixture}/tracked.txt"
-    test_track_release_source "${source_fixture}"
-    (
-        cd "${source_fixture}" || exit 1
-        release_original_head=$(git rev-parse HEAD)
-        release:source:capture "${state}"
-        printf 'scratch\n' > untracked.txt
-
-        # A failing diff command must not turn a clean status into a tracked edit.
-        function git {
-            case "${1}" in
-                diff) return 128 ;;
-                status) [ "${fail_status:-0}" -eq 0 ] || return 128 ;;
-            esac
-            command git "$@"
-        }
-        release:source:assert_current "${state}"
-        if fail_status=1 release:source:assert_current "${state}" 2> "${state}/error"; then
-            echo "release ignored a failed status check" >&2
-            exit 1
-        fi
-        grep -q 'Unable to inspect tracked working tree state' "${state}/error"
-    )
-}
-
-function test_isolated_release_faults {
-    local fault
-    local source_fixture
-    local error_log
-    local status
-    for fault in capture prepare source drift apply proxy interrupt; do
-        source_fixture="${fixture_root}/fault-${fault}"
-        error_log="${fixture_root}/fault-${fault}.log"
-        mkdir -p "${source_fixture}/quickstart"
-        printf '0.1.0\n' > "${source_fixture}/.version"
-        printf 'old changelog\n' > "${source_fixture}/CHANGELOG.md"
-        printf 'manual notes\n' > "${source_fixture}/.release-notes.md"
-        printf 'module github.com/goliatone/go-admin\n\ngo 1.26.5\n' > "${source_fixture}/go.mod"
-        printf 'package fixture\nconst Name = "root"\n' > "${source_fixture}/fixture.go"
-        printf 'retained\n' > "${source_fixture}/fixture.txt"
-        printf 'module github.com/goliatone/go-admin/quickstart\n\ngo 1.26.5\n\nrequire github.com/goliatone/go-admin v0.1.0\n' > "${source_fixture}/quickstart/go.mod"
-        printf 'package quickstart\nimport root "github.com/goliatone/go-admin"\nconst Name = root.Name\n' > "${source_fixture}/quickstart/quickstart.go"
-        test_track_release_source "${source_fixture}"
-        (
-            cd "${source_fixture}" || exit 1
-            VERSION_FILE=.version
-            # Keep remote publication and history generation synthetic.
-            function git {
-                case "${1:-}" in
-                    fetch|pull) return 0 ;;
-                    cliff) printf 'generated\n' > CHANGELOG.md; return 0 ;;
-                    push) echo 'unexpected publication' >&2; return 98 ;;
-                esac
-                command git "$@"
-            }
-            eval "$(declare -f release:source:prepare | sed '1s/release:source:prepare/test_prepare_before_fault/')"
-            function release:source:prepare {
-                case "${fault}" in
-                    prepare) return 1 ;;
-                    interrupt) /bin/sh -c 'kill -TERM "$PPID"'; return 1 ;;
-                esac
-                test_prepare_before_fault "$@" || return 1
-                if [ "${fault}" = source ]; then
-                    printf 'changed\n' > "${2}/prepared-source/fixture.txt"
-                    release:source:assert_prepared "${2}" || return 1
-                fi
-                if [ "${fault}" = drift ]; then
-                    printf 'concurrent edit\n' > "${source_fixture}/fixture.txt"
-                fi
-            }
-            if [ "${fault}" = capture ]; then
-                function release:source:capture { return 1; }
-            fi
-            function cp {
-                case "$*" in
-                    *prepared-source/go.mod*)
-                        if [ "${fault}" = apply ]; then return 1; fi ;;
-                esac
-                command cp "$@"
-            }
-            function release:modules:validate { return 1; }
-            release patch
-        ) > "${error_log}" 2>&1 && status=0 || status=$?
-        if [ "${status}" -eq 0 ]; then
-            echo "isolated release ignored ${fault} failure" >&2; return 1
-        fi
-        if [ "${fault}" = interrupt ] && [ "${status}" -ne 143 ]; then
-            cat "${error_log}" >&2; return 1
-        fi
-        assert_file_content "${source_fixture}/.version" 0.1.0
-        assert_file_content "${source_fixture}/CHANGELOG.md" 'old changelog'
-        assert_file_content "${source_fixture}/.release-notes.md" 'manual notes'
-        grep -q 'go-admin v0.1.0' "${source_fixture}/quickstart/go.mod"
-        if [ "${fault}" = drift ]; then
-            grep -q '^ M fixture.txt$' "${error_log}"
-            assert_file_content "${source_fixture}/fixture.txt" 'concurrent edit'
-        else
-            assert_file_content "${source_fixture}/fixture.txt" retained
-        fi
-        if [ -n "$(cd "${source_fixture}" && command git diff --cached --name-only)" ]; then
-            echo "${fault} failure left a staged release" >&2; return 1
-        fi
-        [ -f "${source_fixture}/fixture.go" ]
-    done
 }
 
 function test_quickstart_sync_without_published_tag {
@@ -741,13 +593,13 @@ GO
 function test_release_root_only_preparation_controls_selection {
     local state_dir="${fixture_root}/root-only-selection"
     local error_log="${fixture_root}/root-only-selection.log"
-    mkdir -p "${state_dir}/prepared-source"
-    printf 'module example.com/root\n\ngo 1.26.5\n' > "${state_dir}/prepared-source/go.mod"
+    mkdir -p "${state_dir}/source"
+    printf 'module example.com/root\n\ngo 1.26.5\n' > "${state_dir}/source/go.mod"
     printf 'package root\nimport "testing"\nfunc TestRuntime(t *testing.T) { t.Fatal("root-only gate") }\n' \
-        > "${state_dir}/prepared-source/runtime_test.go"
+        > "${state_dir}/source/runtime_test.go"
     if (
-        function release:source:assert_prepared { return 0; }
-        GOFLAGS=-run=^$ release:source:prepare 0.999.0 "${state_dir}"
+        cd "${state_dir}/source" || exit 1
+        GOFLAGS=-run=^$ release:source:prepare 0.999.0
     ) > "${error_log}" 2>&1; then
         echo "root-only preparation accepted a failing code test" >&2
         return 1
@@ -779,7 +631,7 @@ function test_release_staged_consumer_controls_selection {
                 *) return 1 ;;
             esac
         }
-        GOFLAGS=-run=^$ test_release_modules_validate_real v0.999.0 "${state_dir}"
+        GOFLAGS=-run=^$ release:modules:validate v0.999.0 "${state_dir}"
     ) > "${error_log}" 2>&1; then
         echo "staged consumer validation accepted a failing code test" >&2
         return 1
@@ -896,85 +748,6 @@ function test_transaction_cleanup_removes_readonly_module_cache {
     fi
 }
 
-function test_transaction_rollback {
-    local transaction_fixture="${fixture_root}/transaction"
-    local git_log="${fixture_root}/git.log"
-    local status
-
-    mkdir -p "${transaction_fixture}/quickstart" "${transaction_fixture}/examples" "${transaction_fixture}/pkg/client/assets"
-    printf '%s\n' '0.121.2' > "${transaction_fixture}/.version"
-    printf '%s\n' 'old changelog' > "${transaction_fixture}/CHANGELOG.md"
-    printf '%s\n' 'old root mod' > "${transaction_fixture}/go.mod"
-    printf '%s\n' 'old root sum' > "${transaction_fixture}/go.sum"
-    printf '%s\n' 'old quickstart mod' > "${transaction_fixture}/quickstart/go.mod"
-    printf '%s\n' 'old quickstart sum' > "${transaction_fixture}/quickstart/go.sum"
-    printf '%s\n' 'old examples mod' > "${transaction_fixture}/examples/go.mod"
-    printf '%s\n' 'old examples sum' > "${transaction_fixture}/examples/go.sum"
-    printf '%s\n' 'old client package' > "${transaction_fixture}/pkg/client/assets/package.json"
-    printf '%s\n' 'old client lock' > "${transaction_fixture}/pkg/client/assets/package-lock.json"
-    printf '%s\n' 'manual notes' > "${transaction_fixture}/.release-notes.md"
-
-    (
-        cd "${transaction_fixture}" || exit 1
-        VERSION_FILE=.version
-        release_notes_file=.release-notes.md
-        release_state_dir="${fixture_root}/transaction-state"
-        release_original_head=original-head
-        release_commit_created=1
-        release_root_tag_created=1
-        release_quickstart_tag_created=1
-        release_tag=v9.9.9
-        quickstart_tag=quickstart/v9.9.9
-        mkdir -p "${release_state_dir}"
-        release:transaction:backup "${release_state_dir}" "${release_notes_file}"
-
-        function git {
-            printf '%s\n' "$*" >> "${git_log}"
-            return 0
-        }
-
-        trap 'release:transaction:finish "$?"' EXIT
-        printf '%s\n' '9.9.9' > .version
-        printf '%s\n' 'new changelog' > CHANGELOG.md
-        printf '%s\n' 'new root mod' > go.mod
-        printf '%s\n' 'new root sum' > go.sum
-        printf '%s\n' 'new quickstart mod' > quickstart/go.mod
-        printf '%s\n' 'new quickstart sum' > quickstart/go.sum
-        printf '%s\n' 'new examples mod' > examples/go.mod
-        printf '%s\n' 'new examples sum' > examples/go.sum
-        printf '%s\n' 'new client package' > pkg/client/assets/package.json
-        printf '%s\n' 'new client lock' > pkg/client/assets/package-lock.json
-        rm -f .release-notes.md
-        exit 23
-    ) && status=0 || status=$?
-
-    if [ "${status}" -ne 23 ]; then
-        echo "rollback changed the original failure status: ${status}" >&2
-        return 1
-    fi
-
-    assert_file_content "${transaction_fixture}/.version" '0.121.2'
-    assert_file_content "${transaction_fixture}/CHANGELOG.md" 'old changelog'
-    assert_file_content "${transaction_fixture}/go.mod" 'old root mod'
-    assert_file_content "${transaction_fixture}/go.sum" 'old root sum'
-    assert_file_content "${transaction_fixture}/quickstart/go.mod" 'old quickstart mod'
-    assert_file_content "${transaction_fixture}/quickstart/go.sum" 'old quickstart sum'
-    assert_file_content "${transaction_fixture}/examples/go.mod" 'old examples mod'
-    assert_file_content "${transaction_fixture}/examples/go.sum" 'old examples sum'
-    assert_file_content "${transaction_fixture}/pkg/client/assets/package.json" 'old client package'
-    assert_file_content "${transaction_fixture}/pkg/client/assets/package-lock.json" 'old client lock'
-    assert_file_content "${transaction_fixture}/.release-notes.md" 'manual notes'
-
-    grep -q '^tag -d quickstart/v9.9.9$' "${git_log}"
-    grep -q '^tag -d v9.9.9$' "${git_log}"
-    grep -q '^reset --mixed original-head$' "${git_log}"
-
-    if [ -d "${fixture_root}/transaction-state" ]; then
-        echo "release transaction state directory was not cleaned" >&2
-        return 1
-    fi
-}
-
 function test_release_client_prepare_uses_tagged_source {
     local tagged_source="${fixture_root}/tagged-client-source"
     local current_source="${fixture_root}/current-client-source"
@@ -1002,6 +775,7 @@ function test_release_client_prepare_uses_tagged_source {
                     return 0
                 ;;
                 archive)
+                    [ "${4}" = "${commit}" ] || return 1
                     for arg in "$@"; do
                         case "${arg}" in
                             --output=*) output=${arg#--output=} ;;
@@ -1104,7 +878,7 @@ function test_release_staged_client_isolated_validation {
                 [ "${PWD}" = "${state_dir}/client-source" ] || return 1
                 : > "${state_dir}/client-assets/packed"
             }
-            release_client_enabled=1 test_release_modules_validate_real v1.2.3 "${state_dir}"
+            release_client_enabled=1 release:modules:validate v1.2.3 "${state_dir}"
         ); then
             [ "${expected_status}" -eq 0 ] || return 1
             [ -f "${state_dir}/client-assets/packed" ] || return 1
@@ -1123,9 +897,9 @@ function test_release_client_checks_precede_publication {
     local operation_log
     local error_log
     local test_status
-    # Mock Git/source-integrity operations only in this orchestration test.
+    # Observe local Git operations while exercising the real worktree.
     # The production staged validator and client test routine remain active.
-    for test_status in 0 1; do
+    for test_status in 0 1 2; do
         source_fixture="${fixture_root}/client-publication-${test_status}"
         operation_log="${fixture_root}/client-publication-${test_status}.log"
         error_log="${fixture_root}/client-publication-${test_status}.error"
@@ -1136,42 +910,29 @@ function test_release_client_checks_precede_publication {
         printf '{}\n' > "${source_fixture}/pkg/client/assets/package.json"
         printf '{}\n' > "${source_fixture}/pkg/client/assets/package-lock.json"
         : > "${source_fixture}/pkg/client/assets/scripts/prepare-release-assets.mjs"
+        printf 'manual notes\n' > "${source_fixture}/.release-notes.md"
+        test_track_release_source "${source_fixture}"
+        test_local_origin "${source_fixture}"
         if (
             cd "${source_fixture}" || exit 1
             VERSION_FILE=.version
             function git {
                 case "${1}" in
-                    status|fetch|pull|add|reset) return 0 ;;
-                    symbolic-ref) printf 'main\n' ;;
-                    rev-list) printf 'original-head\n' ;;
-                    rev-parse) [ "${2}" = HEAD ] && printf 'original-head\n' ;;
-                    ls-files) [ "${4}" != .release-notes.md ] ;;
-                    checkout-index) cp -R "${source_fixture}/." "${3#--prefix=}" ;;
-                    cliff) printf 'new changelog\n' > CHANGELOG.md ;;
-                    tag)
-                        if [ "${2}" = --list ]; then
-                            case "${3}" in quickstart/*) printf 'quickstart/v1.2.2\n' ;; *) printf 'v1.2.2\n' ;; esac
-                        else
-                            printf 'tag\n' >> "${operation_log}"
-                        fi
-                        ;;
+                    cliff) printf 'new changelog\n' > CHANGELOG.md; return ;;
                     commit|push) printf '%s\n' "${1}" >> "${operation_log}" ;;
-                    *) return 1 ;;
+                    tag) [ "${2}" != -a ] || printf 'tag\n' >> "${operation_log}" ;;
                 esac
+                command git "$@"
             }
-            function release:source:capture {
-                mkdir "${1}/prepared-source" || return 1
-                cp -R "${source_fixture}/." "${1}/prepared-source/"
-            }
-            function release:source:assert_prepared { return 0; }
-            function release:source:assert_current { return 0; }
-            function release:source:assert_index { return 0; }
-            function release:source:assert_staged { return 0; }
-            function release:source:fingerprint { printf 'fixture\n'; }
             function release:client:preflight { return 0; }
-            function release:client:version:set { return 0; }
-            function release:modules:validate { test_release_modules_validate_real "$@"; }
-            function release:client:publish { printf 'publish\n' >> "${operation_log}"; }
+            function release:client:version:set {
+                printf '%s\n' "${1}" > pkg/client/assets/package.json
+                cp pkg/client/assets/package.json pkg/client/assets/package-lock.json
+            }
+            function release:client:publish {
+                printf 'publish\n' >> "${operation_log}"
+                [ "${test_status}" -ne 2 ]
+            }
             function go {
                 case "${1}" in
                     mod|test|run) return 0 ;;
@@ -1182,7 +943,7 @@ function test_release_client_checks_precede_publication {
             function npm {
                 if [ "$*" = test ]; then
                     printf 'frontend-test\n' >> "${operation_log}"
-                    return "${test_status}"
+                    [ "${test_status}" -ne 1 ]
                 fi
             }
             function node { printf 'pack\n' >> "${operation_log}"; }
@@ -1190,9 +951,18 @@ function test_release_client_checks_precede_publication {
         ) > "${error_log}" 2>&1; then
             [ "${test_status}" -eq 0 ] || { cat "${error_log}"; return 1; }
             assert_file_content "${operation_log}" $'frontend-test\npack\ncommit\ntag\ntag\npush\npublish'
+            [ ! -e "${source_fixture}/.release-notes.md" ]
+            [ "$(git -C "${source_fixture}.git" show main:pkg/client/assets/package.json)" = 1.2.3 ]
+            [ "$(git -C "${source_fixture}.git" show main:pkg/client/assets/package-lock.json)" = 1.2.3 ]
+        elif [ "${test_status}" -eq 2 ]; then
+            grep -q './taskfile release:client:publish v1.2.3' "${error_log}"
+            [ ! -e "${source_fixture}/.release-notes.md" ]
+            [ "$(git -C "${source_fixture}" rev-parse 'v1.2.3^{}')" = "$(git -C "${source_fixture}.git" rev-parse main)" ]
+            [ "$(git -C "${source_fixture}" rev-parse 'quickstart/v1.2.3^{}')" = "$(git -C "${source_fixture}.git" rev-parse main)" ]
         else
             [ "${test_status}" -eq 1 ] || { cat "${error_log}"; return 1; }
             assert_file_content "${operation_log}" frontend-test
+            assert_file_content "${source_fixture}/.release-notes.md" 'manual notes'
             assert_file_content "${source_fixture}/.version" 1.2.2
             assert_file_content "${source_fixture}/CHANGELOG.md" 'original changelog'
         fi
@@ -1208,7 +978,7 @@ function test_release_client_prepare_rejects_tag_skew {
     (
         function git {
             case "${4:-}" in
-                quickstart/*) printf '%s\n' fedcba9876543210fedcba9876543210fedcba98 ;;
+                refs/tags/quickstart/*) printf '%s\n' fedcba9876543210fedcba9876543210fedcba98 ;;
                 *) printf '%s\n' 0123456789abcdef0123456789abcdef01234567 ;;
             esac
         }
@@ -1226,77 +996,6 @@ function test_release_client_prepare_rejects_tag_skew {
         echo "browser release installed dependencies after detecting tag skew" >&2
         return 1
     fi
-}
-
-function test_postpush_asset_failure_preserves_release {
-    local state_dir="${fixture_root}/postpush-state"
-    local operation_log="${fixture_root}/postpush-operations.log"
-    local error_log="${fixture_root}/postpush-error.log"
-    local status
-
-    mkdir -p "${state_dir}"
-    (
-        release_state_dir="${state_dir}"
-        release_original_head=release-head
-        release_notes_file=.release-notes.md
-        release_remote_published=1
-        release_root_tag_created=1
-        release_quickstart_tag_created=1
-        release_tag=v1.2.3
-        quickstart_tag=quickstart/v1.2.3
-        function git { printf 'git %s\n' "$*" >> "${operation_log}"; }
-        function release:transaction:restore { printf '%s\n' restore >> "${operation_log}"; }
-        release:transaction:finish 37
-    ) 2> "${error_log}" && status=0 || status=$?
-
-    if [ "${status}" -ne 37 ]; then
-        echo "post-push asset failure changed the original status: ${status}" >&2
-        return 1
-    fi
-    if [ -e "${operation_log}" ]; then
-        echo "post-push asset failure attempted to roll back a published release" >&2
-        return 1
-    fi
-    if [ -d "${state_dir}" ]; then
-        echo "post-push asset failure did not clean its local snapshot" >&2
-        return 1
-    fi
-    grep -q './taskfile release:client:publish v1.2.3' "${error_log}"
-}
-
-function test_failed_restore_preserves_snapshot {
-    local state_dir="${fixture_root}/failed-restore-state"
-    local error_log="${fixture_root}/failed-restore.log"
-    local status
-
-    mkdir -p "${state_dir}"
-    (
-        release_state_dir="${state_dir}"
-        release_original_head=original-head
-        release_notes_file=.release-notes.md
-        release_root_tag_created=0
-        release_quickstart_tag_created=0
-
-        function git {
-            return 0
-        }
-        function release:transaction:restore {
-            return 1
-        }
-
-        trap 'release:transaction:finish "$?"' EXIT
-        exit 29
-    ) 2> "${error_log}" && status=0 || status=$?
-
-    if [ "${status}" -ne 29 ]; then
-        echo "failed restoration changed the original status: ${status}" >&2
-        return 1
-    fi
-    if [ ! -d "${state_dir}" ]; then
-        echo "failed restoration deleted its recovery snapshot" >&2
-        return 1
-    fi
-    grep -q "Recovery snapshot preserved at: ${state_dir}" "${error_log}"
 }
 
 function test_release_ignores_untracked_input {
@@ -1369,7 +1068,7 @@ function test_release_rejects_tag_skew {
                 ;;
                 rev-list)
                     case "${4:-}" in
-                        quickstart/*) printf '%s\n' 'quickstart-commit' ;;
+                        refs/tags/quickstart/*) printf '%s\n' 'quickstart-commit' ;;
                         *) printf '%s\n' 'root-commit' ;;
                     esac
                     return 0
@@ -1386,11 +1085,16 @@ function test_release_rejects_tag_skew {
     done
 }
 
-function test_release_failure_end_to_end {
-    local release_fixture="${fixture_root}/release-e2e"
-    local git_log="${fixture_root}/release-git.log"
-    local status
+function test_local_origin {
+    local remote="${1}.git"
+    export GIT_ALLOW_PROTOCOL=file
+    command git init -q --bare -b main "${remote}"
+    command git -C "${1}" remote add origin "${remote}"
+    command git -C "${1}" push -q origin main
+}
 
+function test_release_fixture {
+    local release_fixture=${1}
     mkdir -p "${release_fixture}/quickstart" "${release_fixture}/examples"
     printf '%s\n' '0.121.2' > "${release_fixture}/.version"
     printf '%s\n' 'old changelog' > "${release_fixture}/CHANGELOG.md"
@@ -1438,412 +1142,168 @@ function test_release_failure_end_to_end {
         '' \
         'const Name = root.Name + quickstart.RootName' > "${release_fixture}/examples/example.go"
 
+    cp "${repo_root}/cliff.toml" "${release_fixture}/"
     test_track_release_source "${release_fixture}"
-
-    (
-        cd "${release_fixture}" || exit 1
-        VERSION_FILE=.version
-
-        function git {
-            local previous=""
-            local arg
-
-            printf '%s\n' "$*" >> "${git_log}"
-            case "${1:-}" in
-                checkout-index|hash-object|diff)
-                    command git "$@"
-                    return $?
-                ;;
-                status|fetch|pull|add|commit)
-                    return 0
-                ;;
-                rev-parse)
-                    if [ "${2:-}" = "HEAD" ]; then
-                        printf '%s\n' 'original-head'
-                        return 0
-                    fi
-                    return 1
-                ;;
-                symbolic-ref)
-                    printf '%s\n' 'main'
-                    return 0
-                ;;
-                ls-files)
-                    if [ "${2:-}" = "--stage" ] || [ "${2:-}" = "-z" ] || [ "${2:-}" = "--error-unmatch" ]; then
-                        command git "$@"
-                        return $?
-                    fi
-                    if [ "${2:-}" = "--others" ]; then
-                        return 0
-                    fi
-                    return 1
-                ;;
-                rev-list)
-                    printf '%s\n' 'release-commit'
-                    return 0
-                ;;
-                cliff)
-                    for arg in "$@"; do
-                        if [ "${previous}" = "--output" ]; then
-                            printf '%s\n' 'generated changelog' > "${arg}"
-                        fi
-                        previous=${arg}
-                    done
-                    return 0
-                ;;
-                tag)
-                    if [ "${2:-}" = "--list" ]; then
-                        case "${3:-}" in
-                            quickstart/*) printf '%s\n' 'quickstart/v0.121.2' ;;
-                            *) printf '%s\n' 'v0.121.2' ;;
-                        esac
-                    fi
-                    return 0
-                ;;
-                push)
-                    return 71
-                ;;
-                reset)
-                    return 0
-                ;;
-            esac
-            echo "unexpected git invocation: $*" >&2
-            return 1
-        }
-
-        release patch
-    ) && status=0 || status=$?
-
-    if [ "${status}" -ne 1 ]; then
-        echo "release failure returned unexpected status: ${status}" >&2
-        return 1
-    fi
-
-    assert_file_content "${release_fixture}/.version" '0.121.2'
-    assert_file_content "${release_fixture}/CHANGELOG.md" 'old changelog'
-    assert_file_content "${release_fixture}/.release-notes.md" 'manual notes'
-    if ! grep -q 'github.com/goliatone/go-admin v0.121.2' "${release_fixture}/quickstart/go.mod"; then
-        echo "failed release did not restore the quickstart requirement" >&2
-        return 1
-    fi
-    if grep -Eq '^[[:space:]]*replace[[:space:]]+github\.com/goliatone/go-admin([[:space:]]|$)' "${release_fixture}/quickstart/go.mod"; then
-        echo "failed release left a quickstart replacement" >&2
-        return 1
-    fi
-    grep -q 'github.com/goliatone/go-admin v0.121.2' "${release_fixture}/examples/go.mod"
-    grep -q 'github.com/goliatone/go-admin/quickstart v0.121.2' "${release_fixture}/examples/go.mod"
-
-    grep -q '^push --atomic origin HEAD:main refs/tags/v0.121.3 refs/tags/quickstart/v0.121.3$' "${git_log}"
-    grep -q '^tag -d quickstart/v0.121.3$' "${git_log}"
-    grep -q '^tag -d v0.121.3$' "${git_log}"
-    grep -q '^reset --mixed original-head$' "${git_log}"
-}
-
-function test_release_commit_failure_restores_index {
-    local release_fixture="${fixture_root}/release-commit-failure"
-    local git_log="${fixture_root}/release-commit-failure-git.log"
-    local index_state="${fixture_root}/release-commit-failure-index"
-    local status
-
-    mkdir -p "${release_fixture}/quickstart"
-    printf '%s\n' '0.121.2' > "${release_fixture}/.version"
-    printf '%s\n' 'old changelog' > "${release_fixture}/CHANGELOG.md"
-    printf '%s\n' 'manual notes' > "${release_fixture}/.release-notes.md"
-    printf '%s\n' \
-        'module github.com/goliatone/go-admin' \
-        '' \
-        'go 1.26.5' > "${release_fixture}/go.mod"
-    printf '%s\n' \
-        'package admin' \
-        '' \
-        'const Name = "admin"' > "${release_fixture}/admin.go"
-    printf '%s\n' \
-        'module github.com/goliatone/go-admin/quickstart' \
-        '' \
-        'go 1.26.5' \
-        '' \
-        'require github.com/goliatone/go-admin v0.121.2' > "${release_fixture}/quickstart/go.mod"
-    printf '%s\n' \
-        'package quickstart' \
-        '' \
-        'import root "github.com/goliatone/go-admin"' \
-        '' \
-        'const RootName = root.Name' > "${release_fixture}/quickstart/quickstart.go"
-    printf '%s\n' 'clean' > "${index_state}"
-
-    test_track_release_source "${release_fixture}"
-
-    (
-        cd "${release_fixture}" || exit 1
-        VERSION_FILE=.version
-
-        function git {
-            local previous=""
-            local arg
-
-            printf '%s\n' "$*" >> "${git_log}"
-            case "${1:-}" in
-                checkout-index|hash-object|diff)
-                    command git "$@"
-                    return $?
-                ;;
-                status|fetch|pull)
-                    return 0
-                ;;
-                symbolic-ref)
-                    printf '%s\n' 'main'
-                    return 0
-                ;;
-                ls-files)
-                    if [ "${2:-}" = "--stage" ] || [ "${2:-}" = "-z" ] || [ "${2:-}" = "--error-unmatch" ]; then
-                        command git "$@"
-                        return $?
-                    fi
-                    if [ "${2:-}" = "--others" ]; then
-                        return 0
-                    fi
-                    return 1
-                ;;
-                tag)
-                    if [ "${2:-}" = "--list" ]; then
-                        case "${3:-}" in
-                            quickstart/*) printf '%s\n' 'quickstart/v0.121.2' ;;
-                            *) printf '%s\n' 'v0.121.2' ;;
-                        esac
-                    fi
-                    return 0
-                ;;
-                rev-list)
-                    printf '%s\n' 'release-commit'
-                    return 0
-                ;;
-                rev-parse)
-                    if [ "${2:-}" = "HEAD" ]; then
-                        printf '%s\n' 'original-head'
-                        return 0
-                    fi
-                    return 1
-                ;;
-                cliff)
-                    for arg in "$@"; do
-                        if [ "${previous}" = "--output" ]; then
-                            printf '%s\n' 'generated changelog' > "${arg}"
-                        fi
-                        previous=${arg}
-                    done
-                    return 0
-                ;;
-                add)
-                    printf '%s\n' 'staged' > "${index_state}"
-                    return 0
-                ;;
-                commit)
-                    return 77
-                ;;
-                reset)
-                    printf '%s\n' 'clean' > "${index_state}"
-                    return 0
-                ;;
-            esac
-            echo "unexpected git invocation: $*" >&2
-            return 1
-        }
-
-        release patch
-    ) && status=0 || status=$?
-
-    if [ "${status}" -ne 1 ]; then
-        echo "commit failure returned unexpected status: ${status}" >&2
-        return 1
-    fi
-    assert_file_content "${index_state}" 'clean'
-    assert_file_content "${release_fixture}/.version" '0.121.2'
-    assert_file_content "${release_fixture}/CHANGELOG.md" 'old changelog'
-    assert_file_content "${release_fixture}/.release-notes.md" 'manual notes'
-    grep -q '^reset --mixed original-head$' "${git_log}"
+    test_local_origin "${release_fixture}"
 }
 
 function test_release_success_end_to_end {
-    local release_fixture="${fixture_root}/release-success"
-    local git_log="${fixture_root}/release-success-git.log"
-    local client_log="${fixture_root}/release-success-client.log"
-    local publish_log="${fixture_root}/release-success-publish.log"
-    local module_validation_log="${fixture_root}/release-success-module-validation.log"
-
-    mkdir -p "${release_fixture}/quickstart" "${release_fixture}/examples" "${release_fixture}/pkg/client/assets/scripts"
-    printf '%s\n' '0.121.2' > "${release_fixture}/.version"
-    printf '%s\n' 'old changelog' > "${release_fixture}/CHANGELOG.md"
-    printf '%s\n' 'manual notes' > "${release_fixture}/.release-notes.md"
-    printf '%s\n' \
-        'module github.com/goliatone/go-admin' \
-        '' \
-        'go 1.26.5' > "${release_fixture}/go.mod"
-    printf '%s\n' \
-        'package admin' \
-        '' \
-        'const Name = "admin"' > "${release_fixture}/admin.go"
-    printf '%s\n' \
-        'module github.com/goliatone/go-admin/quickstart' \
-        '' \
-        'go 1.26.5' \
-        '' \
-        'require github.com/goliatone/go-admin v0.121.2' > "${release_fixture}/quickstart/go.mod"
-    printf '%s\n' \
-        'package quickstart' \
-        '' \
-        'import root "github.com/goliatone/go-admin"' \
-        '' \
-        'const RootName = root.Name' > "${release_fixture}/quickstart/quickstart.go"
-    printf '%s\n' \
-        'module github.com/goliatone/go-admin/examples' \
-        '' \
-        'go 1.26.5' \
-        '' \
-        'require (' \
-        '    github.com/goliatone/go-admin v0.121.2' \
-        '    github.com/goliatone/go-admin/quickstart v0.121.2' \
-        ')' \
-        '' \
-        'replace github.com/goliatone/go-admin => ..' \
-        '' \
-        'replace github.com/goliatone/go-admin/quickstart => ../quickstart' > "${release_fixture}/examples/go.mod"
-    printf '%s\n' \
-        'package examples' \
-        '' \
-        'import (' \
-        '    root "github.com/goliatone/go-admin"' \
-        '    "github.com/goliatone/go-admin/quickstart"' \
-        ')' \
-        '' \
-        'const Name = root.Name + quickstart.RootName' > "${release_fixture}/examples/example.go"
-    printf '%s\n' '{"name":"@goliatone/go-admin-client","version":"0.121.2"}' > "${release_fixture}/pkg/client/assets/package.json"
-    printf '%s\n' '{"name":"@goliatone/go-admin-client","version":"0.121.2","lockfileVersion":3}' > "${release_fixture}/pkg/client/assets/package-lock.json"
-    printf '%s\n' 'export {}' > "${release_fixture}/pkg/client/assets/scripts/prepare-release-assets.mjs"
-
-    test_track_release_source "${release_fixture}"
-
+    local checkout="${fixture_root}/concurrent"
+    local remote="${checkout}.git"
+    local start published
+    test_release_fixture "${checkout}"
     (
-        cd "${release_fixture}" || exit 1
-        VERSION_FILE=.version
-        RELEASE_MODULE_VALIDATION_LOG="${module_validation_log}"
-
-        function release:client:preflight {
-            printf '%s\n' preflight >> "${client_log}"
+        cd "${checkout}" || exit 1
+        start=$(git rev-parse HEAD)
+        git config push.followTags true
+        printf 'broken scratch source\n' > scratch.go
+        function release:modules:validate {
+            [ "${PWD}" = "${2}/source" ] || return 1
+            [ "$(git rev-parse HEAD)" = "${start}" ] || return 1
+            if git symbolic-ref -q HEAD; then return 1; fi
+            [ ! -e scratch.go ] || return 1
+            # Simulate another developer writing and staging in the calling
+            # checkout while the detached transaction is waiting on validation.
+            printf 'staged edit\n' > "${checkout}/admin.go"
+            git -C "${checkout}" add -- admin.go || return 1
+            printf 'later edit\n' > "${checkout}/admin.go"
+            printf 'future notes\n' > "${checkout}/.release-notes.md"
+            printf 'local version\n' > "${checkout}/.version"
+            git -C "${checkout}" tag -a private-test -m 'unrelated local tag' || return 1
+            printf 'validated checksum\n' > quickstart/go.sum
         }
-        function release:client:version:set {
-            printf '%s\n' "package=${1}" > pkg/client/assets/package.json
-            printf '%s\n' "lock=${1}" > pkg/client/assets/package-lock.json
-            printf 'version %s\n' "${1}" >> "${client_log}"
-        }
-        function release:client:publish {
-            printf 'publish %s\n' "${1}" >> "${client_log}"
-            printf '%s\n' publish >> "${publish_log}"
-        }
-
-        function git {
-            local previous=""
-            local arg
-
-            printf '%s\n' "$*" >> "${git_log}"
-            case "${1:-}" in
-                checkout-index|hash-object|diff)
-                    command git "$@"
-                    return $?
-                ;;
-                status|fetch|pull|add|commit|reset)
-                    return 0
-                ;;
-                push)
-                    printf '%s\n' push >> "${publish_log}"
-                    return 0
-                ;;
-                rev-parse)
-                    if [ "${2:-}" = "HEAD" ]; then
-                        printf '%s\n' 'original-head'
-                        return 0
-                    fi
-                    return 1
-                ;;
-                symbolic-ref)
-                    printf '%s\n' 'main'
-                    return 0
-                ;;
-                ls-files)
-                    if [ "${2:-}" = "--stage" ] || [ "${2:-}" = "-z" ] || [ "${2:-}" = "--error-unmatch" ]; then
-                        command git "$@"
-                        return $?
-                    fi
-                    if [ "${2:-}" = "--others" ]; then
-                        return 0
-                    fi
-                    return 1
-                ;;
-                rev-list)
-                    printf '%s\n' 'release-commit'
-                    return 0
-                ;;
-                cliff)
-                    for arg in "$@"; do
-                        if [ "${previous}" = "--output" ]; then
-                            printf '%s\n' 'generated changelog' > "${arg}"
-                        fi
-                        previous=${arg}
-                    done
-                    return 0
-                ;;
-                tag)
-                    if [ "${2:-}" = "--list" ]; then
-                        case "${3:-}" in
-                            quickstart/*) printf '%s\n' 'quickstart/v0.121.2' ;;
-                            *) printf '%s\n' 'v0.121.2' ;;
-                        esac
-                    fi
-                    return 0
-                ;;
-            esac
-            echo "unexpected git invocation: $*" >&2
-            return 1
-        }
-
-        release patch
+        release patch "Coordinated patch"
+        published=$(git -C "${remote}" rev-parse main)
+        [ "$(git rev-parse HEAD)" = "${start}" ]
+        [ "$(git rev-parse "${published}^")" = "${start}" ]
+        [ "$(git show :admin.go)" = 'staged edit' ]
+        assert_file_content admin.go 'later edit'
+        assert_file_content .version 'local version'
+        assert_file_content CHANGELOG.md 'old changelog'
+        assert_file_content .release-notes.md 'future notes'
+        [ "$(git show "${published}:admin.go")" = "$(git show HEAD:admin.go)" ]
+        [ "$(git show "${published}:.version")" = 0.121.3 ]
+        [ "$(git show "${published}:quickstart/go.sum")" = 'validated checksum' ]
+        grep -q 'manual notes' <<< "$(git show "${published}:CHANGELOG.md")"
+        grep -q 'go-admin v0.121.3' <<< "$(git show "${published}:quickstart/go.mod")"
+        if grep -q 'replace' <<< "$(git show "${published}:quickstart/go.mod")"; then exit 1; fi
+        grep -q 'go-admin v0.121.3' <<< "$(git show "${published}:examples/go.mod")"
+        grep -q 'go-admin/quickstart v0.121.3' <<< "$(git show "${published}:examples/go.mod")"
+        [ "$(git -C "${remote}" rev-parse 'v0.121.3^{}')" = "${published}" ]
+        [ "$(git -C "${remote}" rev-parse 'quickstart/v0.121.3^{}')" = "${published}" ]
+        [ -z "$(git -C "${remote}" tag -l private-test)" ]
+        [ "$(git tag -l --format='%(subject)' v0.121.3)" = 'Coordinated patch' ]
+        [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]
     )
+}
 
-    assert_file_content "${release_fixture}/.version" '0.121.3'
-    assert_file_content "${release_fixture}/CHANGELOG.md" 'generated changelog'
-    if [ -e "${release_fixture}/.release-notes.md" ]; then
-        echo "successful release did not consume manual notes" >&2
-        return 1
-    fi
-    if ! grep -q 'github.com/goliatone/go-admin v0.121.3' "${release_fixture}/quickstart/go.mod"; then
-        echo "successful release did not advance quickstart" >&2
-        return 1
-    fi
-    if grep -Eq '^[[:space:]]*replace[[:space:]]+github\.com/goliatone/go-admin([[:space:]]|$)' "${release_fixture}/quickstart/go.mod"; then
-        echo "successful release left a quickstart replacement" >&2
-        return 1
-    fi
-    grep -q 'github.com/goliatone/go-admin v0.121.3' "${release_fixture}/examples/go.mod"
-    grep -q 'github.com/goliatone/go-admin/quickstart v0.121.3' "${release_fixture}/examples/go.mod"
-    assert_file_content "${release_fixture}/pkg/client/assets/package.json" 'package=0.121.3'
-    assert_file_content "${release_fixture}/pkg/client/assets/package-lock.json" 'lock=0.121.3'
-    grep -q '^preflight$' "${client_log}"
-    grep -q '^version 0.121.3$' "${client_log}"
-    grep -q '^publish v0.121.3$' "${client_log}"
-    assert_file_content "${publish_log}" $'push\npublish'
-    grep -q '^add pkg/client/assets/package.json pkg/client/assets/package-lock.json$' "${git_log}"
-    grep -q '^push --atomic origin HEAD:main refs/tags/v0.121.3 refs/tags/quickstart/v0.121.3$' "${git_log}"
-    grep -q '^v0.121.3 ' "${module_validation_log}"
-    if grep -q '^reset --mixed' "${git_log}"; then
-        echo "successful release unexpectedly rolled back" >&2
-        return 1
-    fi
+function test_release_cli_interruption {
+    local checkout="${fixture_root}/cli-interrupt" status
+    test_release_fixture "${checkout}"
+    cd "${checkout}" || exit 1
+    # Signal the CLI itself, as a runner cancelling its child would do.
+    cat > .taskenv <<'EOF'
+function git {
+    command git "$@" || return 1
+    if [ "$1 ${2:-}" = 'worktree add' ]; then kill -TERM "$$"; fi
+}
+EOF
+    "${repo_root}/taskfile" release patch && status=0 || status=$?
+    [ "${status}" -eq 143 ]
+    [ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]
+    [ "$(git -C "${checkout}.git" rev-parse main)" = "$(git rev-parse HEAD)" ]
+    assert_file_content .release-notes.md 'manual notes'
+}
+
+function test_release_notes_race {
+    local checkout="${fixture_root}/notes-race"
+    test_release_fixture "${checkout}"
+    cd "${checkout}" || exit 1
+    function release:source:prepare { version:set "$1"; }
+    function release:modules:validate { return 0; }
+    # Save a new draft immediately after the first successful comparison.
+    function cmp {
+        command cmp "$@" || return 1
+        if [ "${3}" = "${checkout}/.release-notes.md" ]; then
+            echo 'saved during cleanup' > "${3}"
+        fi
+    }
+    release patch
+    assert_file_content .release-notes.md 'saved during cleanup'
+    grep -q 'manual notes' <<< "$(git show origin/main:CHANGELOG.md)"
+}
+
+function test_isolated_release_faults {
+    local fault checkout start status log remote
+    for fault in hook index capture prepare source staged changelog proxy commit tag push interrupt; do
+        checkout="${fixture_root}/fault-${fault}"
+        remote="${checkout}.git"
+        log="${checkout}.log"
+        test_release_fixture "${checkout}"
+        start=$(git -C "${checkout}" rev-parse HEAD)
+        (
+            cd "${checkout}" || exit 1
+            if [ "${fault}" = hook ]; then
+                mkdir -p .git/hooks
+                printf '%s\n' '#!/bin/sh' 'echo untested > admin.go' 'git add admin.go' > .git/hooks/pre-commit
+                chmod +x .git/hooks/pre-commit
+                git config core.hooksPath "${checkout}/.git/hooks"
+            fi
+            function git {
+                case "${fault}:${1}:${2:-}" in
+                    capture:worktree:add|commit:commit:*|changelog:cliff:*) echo "injected ${fault}"; return 1 ;;
+                    tag:tag:-a)
+                        if [ "${3}" = quickstart/v0.121.3 ]; then echo "injected tag"; return 1; fi ;;
+                esac
+                command git "$@"
+            }
+            function release:source:prepare {
+                case "${fault}" in
+                    prepare) echo "injected prepare"; return 1 ;;
+                    interrupt) /bin/sh -c 'kill -TERM "$PPID"'; return 1 ;;
+                    source) echo 'bad mutation' > admin.go ;;
+                    staged) echo 'bad mutation' > admin.go; git add admin.go ;;
+                esac
+                version:set "${1}"
+            }
+            function release:modules:validate {
+                case "${fault}" in
+                    proxy) echo "injected proxy"; return 1 ;;
+                    index) echo untested > admin.go; git add admin.go ;;
+                    push)
+                        # Race against a real remote commit after fetch.
+                        git push -q origin "$(git commit-tree 'HEAD^{tree}' -p HEAD -m concurrent):refs/heads/main"
+                        ;;
+                esac
+            }
+            release patch
+        ) >"${log}" 2>&1 && status=0 || status=$?
+        [ "${status}" -ne 0 ] || { cat "${log}"; return 1; }
+        case "${fault}" in
+            interrupt) [ "${status}" -eq 143 ] ;;
+            source) grep -q 'admin.go' "${log}" ;;
+            staged) grep -q 'Unexpected staged' "${log}" ;;
+            index|hook) grep -q 'validated' "${log}" ;;
+            push)
+                [ "$(git -C "${remote}" log -1 --format=%s main)" = concurrent ] &&
+                    grep -q 'rejected' "${log}" ;;
+            *) grep -q "injected ${fault}" "${log}" ;;
+        esac || { cat "${log}"; return 1; }
+        [ "$(git -C "${checkout}" rev-parse HEAD)" = "${start}" ]
+        [ -z "$(git -C "${checkout}" status --porcelain -uno)" ]
+        [ -z "$(git -C "${checkout}" tag -l)" ]
+        [ -z "$(git -C "${remote}" tag -l)" ]
+        [ "$(git -C "${checkout}" worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]
+        assert_file_content "${checkout}/.release-notes.md" 'manual notes'
+    done
 }
 
 release_tests_run=0
 for release_test in \
     test_release_tests_do_not_require_documentation \
     test_release_source_isolation \
-    test_release_rechecks_tracked_status \
+    test_release_cli_interruption \
+    test_release_notes_race \
     test_isolated_release_faults \
     test_go_quality_cache_stays_outside_repository \
     test_go_quality_all_lints_full_repository \
@@ -1863,26 +1323,21 @@ for release_test in \
     test_release_client_preflight_accepts_supported_node_versions \
     test_release_client_preflight_accepts_supported_npm_versions \
     test_transaction_cleanup_removes_readonly_module_cache \
-    test_transaction_rollback \
     test_release_client_prepare_uses_tagged_source \
     test_release_client_failure_blocks_artifacts \
     test_release_staged_client_isolated_validation \
     test_release_client_checks_precede_publication \
     test_release_client_prepare_rejects_tag_skew \
-    test_postpush_asset_failure_preserves_release \
-    test_failed_restore_preserves_snapshot \
     test_release_ignores_untracked_input \
     test_release_rejects_tracked_input \
     test_release_rejects_tag_skew \
-    test_release_failure_end_to_end \
-    test_release_commit_failure_restores_index \
     test_release_success_end_to_end
 do
     if [ -n "${RELEASE_TEST_FILTER:-}" ] && ! [[ "${release_test}" =~ ${RELEASE_TEST_FILTER} ]]; then
         continue
     fi
     printf 'Running %s\n' "${release_test}"
-    "${release_test}"
+    ( "${release_test}" )
     release_tests_run=$((release_tests_run + 1))
 done
 if [ "${release_tests_run}" -eq 0 ]; then

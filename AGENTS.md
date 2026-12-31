@@ -21,12 +21,12 @@ Manual release notes are temporary and optional.
 - Write next-release migration or operator notes in `.release-notes.md`.
 - Do not commit `.release-notes.md`; it is ignored by git.
 - `./taskfile release [patch|minor|major]` automatically includes non-empty `.release-notes.md` content in the generated `CHANGELOG.md`.
-- After `git cliff` successfully writes the changelog, the release task removes `.release-notes.md`.
+- The release task snapshots notes before preparation and deletes them only after a successful atomic push if they are unchanged and still untracked.
 - Use `RELEASE_NOTES_FILE=path` or `./taskfile release --notes path` only for another untracked scratch file.
 - Keep release note text ready to appear verbatim in `CHANGELOG.md`; include headings such as `## Migration Notes` when useful.
 - Release preflight ignores untracked files, rejects tracked working-tree changes, validates coordinated root and quickstart tags, tests the publishable graph, and advances examples development metadata.
 - Documentation presence, links and prose never gate releases. Keep documentation checks behind the opt-in `doccheck` build tag; default tests must still validate code and required runtime/build assets.
-- Release preparation exports tracked inputs outside the checkout before tidy/tests/client version updates; only explicit release metadata is applied back. Current-source `quickstart:sync:check` remains a development diagnostic, distinct from staged artifact validation.
-- Failed releases restore the temporary notes file together with version, changelog, and module metadata; inspect the warning if automatic rollback reports an incomplete restore.
+- Release runs in a disposable detached worktree at the starting commit. Later edits and staging stay local. Synchronize the original branch manually after publication. `quickstart:sync:check` remains a working-source diagnostic.
+- Pre-push failures discard the worktree and remove only release-created tags. After a successful push, retry failed browser publication with `./taskfile release:client:publish vX.Y.Z`.
 
 Use this path for migration guidance that should ship with a release but should not depend on remembering a special commit message.
