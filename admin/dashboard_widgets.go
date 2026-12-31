@@ -128,37 +128,49 @@ func (a *Admin) userStatsDashboardHandler() WidgetProvider {
 		if title == "" {
 			title = "Statistic"
 		}
+		value, err := a.dashboardUserStatValue(ctx, metric)
+		if err != nil {
+			return WidgetPayload{}, err
+		}
 		return WidgetPayloadOf(UserStatsWidgetPayload{
 			Title:  title,
 			Metric: metric,
-			Value:  a.dashboardUserStatValue(ctx, metric),
+			Value:  value,
 		}), nil
 	}
 }
 
-func (a *Admin) dashboardUserStatValue(ctx AdminContext, metric string) int {
+func (a *Admin) dashboardUserStatValue(ctx AdminContext, metric string) (int, error) {
 	switch metric {
 	case "notifications":
-		if a.notifications != nil {
-			items, _ := a.notifications.List(ctx.Context) //nolint:errcheck // legacy best-effort call intentionally does not affect the primary result.
-			return len(items)
-		}
+		items, err := a.dashboardNotifications(ctx)
+		return len(items), err
 	case "activity":
-		if a.activity != nil {
-			items, _ := a.activity.List(ctx.Context, 100) //nolint:errcheck // legacy best-effort call intentionally does not affect the primary result.
-			return len(items)
-		}
+		_, total, err := a.dashboardActivity(ctx, 0, "")
+		return total, err
 	default:
-		if a.settings != nil {
-			values := a.settings.ResolveAll(ctx.UserID)
-			if v, ok := values[metric]; ok && v.Value != nil {
+		if err := a.requirePermission(ctx, a.config.SettingsPermission, "settings"); err != nil {
+			return 0, err
+		}
+		if a.settings != nil && systemFeatureEnabled(ctx.Context, a.featureGate, FeatureSettings) {
+			if v, ok := a.settings.ResolveAll(ctx.UserID)[metric]; ok {
 				if iv, ok := v.Value.(int); ok {
-					return iv
+					return iv, nil
 				}
 			}
 		}
+		return 0, FeatureDisabledError{Feature: "settings"}
 	}
-	return 0
+}
+
+func (a *Admin) dashboardNotifications(ctx AdminContext) ([]Notification, error) {
+	if err := a.requirePermission(ctx, a.config.NotificationsPermission, "notifications"); err != nil {
+		return nil, err
+	}
+	if a.notifications == nil || !systemFeatureEnabled(ctx.Context, a.featureGate, FeatureNotifications) {
+		return nil, FeatureDisabledError{Feature: "notifications"}
+	}
+	return a.notifications.List(ctx.Context)
 }
 
 func (a *Admin) quickActionsDashboardProvider() DashboardProviderSpec {
@@ -304,18 +316,18 @@ func (a *Admin) registerNotificationsWidget() error {
 		if limit <= 0 {
 			limit = 5
 		}
-		items, err := a.notifications.List(ctx.Context)
+		items, err := a.dashboardNotifications(ctx)
 		if err != nil {
 			return WidgetPayload{}, err
 		}
 		unread := 0
-		if limit > 0 && len(items) > limit {
-			items = items[:limit]
-		}
 		for _, item := range items {
 			if !item.Read {
 				unread++
 			}
+		}
+		if len(items) > limit {
+			items = items[:limit]
 		}
 		return WidgetPayloadOf(NotificationsWidgetPayload{
 			Notifications: items,
@@ -324,12 +336,49 @@ func (a *Admin) registerNotificationsWidget() error {
 	}
 	a.registerDefaultDashboardProvider(DashboardProviderSpec{
 		Code:          WidgetNotifications,
+		Permission:    a.config.NotificationsPermission,
 		Name:          "Notifications",
 		DefaultArea:   uiplacement.DashboardAreaCodeForPlacement(uiplacement.DashboardPlacementSidebar, ""),
 		DefaultConfig: map[string]any{"limit": 5},
 		Handler:       handler,
 	})
 	return nil
+}
+
+// A zero limit requests just the scoped total. Query-backed feeds can
+// return the total with one row, regardless of history size.
+func (a *Admin) dashboardActivity(ctx AdminContext, limit int, channel string) ([]ActivityEntry, int, error) {
+	if a.activityFeed != nil {
+		if !systemFeatureEnabled(ctx.Context, a.featureGate, FeatureActivity) {
+			return nil, 0, FeatureDisabledError{Feature: "activity"}
+		}
+		result, err := a.readActivity(ctx, func(actor usertypes.ActorRef, scope usertypes.ScopeFilter) (usertypes.ActivityFilter, error) {
+			return usertypes.ActivityFilter{Actor: actor, Scope: scope, Channel: channel, Pagination: usertypes.Pagination{Limit: max(1, limit)}}, nil
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		if limit == 0 {
+			return nil, result.page.Total, nil
+		}
+		entries := make([]ActivityEntry, len(result.entries))
+		for i, item := range result.entries {
+			entries[i] = item.ActivityEntry
+		}
+		return entries, result.page.Total, nil
+	}
+	if err := a.requirePermission(ctx, a.config.ActivityPermission, "activity"); err != nil {
+		return nil, 0, err
+	}
+	if a.activity == nil {
+		return nil, 0, FeatureDisabledError{Feature: "activity"}
+	}
+	var filters []ActivityFilter
+	if channel != "" {
+		filters = []ActivityFilter{{Channel: channel}}
+	}
+	entries, err := a.activity.List(ctx.Context, limit, filters...)
+	return entries, len(entries), err
 }
 
 func (a *Admin) registerActivityWidget() error {
@@ -345,30 +394,7 @@ func (a *Admin) registerActivityWidget() error {
 		if limit <= 0 {
 			limit = 5
 		}
-		if a.activityFeed != nil {
-			if !systemFeatureEnabled(ctx.Context, a.featureGate, FeatureActivity) {
-				return EmptyWidgetPayload(), FeatureDisabledError{Feature: "activity"}
-			}
-			result, err := a.readActivity(ctx, func(actor usertypes.ActorRef, scope usertypes.ScopeFilter) (usertypes.ActivityFilter, error) {
-				return usertypes.ActivityFilter{Actor: actor, Scope: scope, Channel: strings.TrimSpace(resolvedCfg.Channel), Pagination: usertypes.Pagination{Limit: limit}}, nil
-			})
-			if err != nil {
-				return WidgetPayload{}, err
-			}
-			entries := make([]ActivityEntry, len(result.entries))
-			for i, item := range result.entries {
-				entries[i] = item.ActivityEntry
-			}
-			return WidgetPayloadOf(ActivityFeedWidgetPayload{Entries: entries}), nil
-		}
-		if err := a.requirePermission(ctx, a.config.ActivityPermission, "activity"); err != nil {
-			return WidgetPayload{}, err
-		}
-		filters := []ActivityFilter{}
-		if channel := strings.TrimSpace(resolvedCfg.Channel); channel != "" {
-			filters = append(filters, ActivityFilter{Channel: channel})
-		}
-		entries, err := a.activity.List(ctx.Context, limit, filters...)
+		entries, _, err := a.dashboardActivity(ctx, limit, strings.TrimSpace(resolvedCfg.Channel))
 		if err != nil {
 			return WidgetPayload{}, err
 		}

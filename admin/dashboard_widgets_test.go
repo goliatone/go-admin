@@ -123,3 +123,41 @@ func TestDashboardBootKeepsLegacyChartAvailableWithoutSeedingIt(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardInboxRequiresPermissionAndCountsBeyondPreview(t *testing.T) {
+	a := mustNewAdmin(t, Config{BasePath: "/admin"}, Dependencies{FeatureGate: featureGateFromKeys(FeatureDashboard, FeatureNotifications, FeatureSettings)})
+	a.notifications = NewInMemoryNotificationService()
+	ctx := AdminContext{Context: context.Background()}
+	for range 3 {
+		if _, err := a.notifications.Add(ctx.Context, Notification{Title: "Notice"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.WithAuthorizer(denyAll{})
+	if err := a.NotificationsWidget(); err != nil {
+		t.Fatal(err)
+	}
+	_, specs := a.dashboard.providerSnapshot()
+	spec := specs[WidgetNotifications]
+	if spec.Permission == "" || spec.Permission != a.config.NotificationsPermission {
+		t.Fatal("missing inbox permission")
+	}
+	cfg := map[string]any{"limit": 1}
+	if _, err := spec.Handler(ctx, cfg); err == nil {
+		t.Fatal("unprotected inbox")
+	}
+	for _, metric := range []string{"notifications", "activity", "setting"} {
+		if _, err := a.dashboardUserStatValue(ctx, metric); err == nil {
+			t.Fatalf("unprotected metric %s", metric)
+		}
+	}
+	a.WithAuthorizer(allowAll{})
+	payload, err := spec.Handler(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := payload.value.(NotificationsWidgetPayload)
+	if len(got.Notifications) != 1 || got.Unread != 3 {
+		t.Fatalf("preview %+v", got)
+	}
+}

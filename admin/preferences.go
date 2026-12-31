@@ -129,10 +129,10 @@ func (s *InMemoryPreferencesStore) Resolve(ctx context.Context, input Preference
 	scope := input.Scope
 
 	s.mu.RLock()
-	system := clonePreferenceRecords(s.system)
-	tenant := clonePreferenceRecords(s.tenants[scope.TenantID])
-	org := clonePreferenceRecords(s.orgs[scope.OrgID])
-	user := clonePreferenceRecords(s.users[scope.UserID])
+	system := clonePreferenceRecords(s.system, requestedKeys)
+	tenant := clonePreferenceRecords(s.tenants[scope.TenantID], requestedKeys)
+	org := clonePreferenceRecords(s.orgs[scope.OrgID], requestedKeys)
+	user := clonePreferenceRecords(s.users[scope.UserID], requestedKeys)
 	s.mu.RUnlock()
 
 	levelRecords := map[PreferenceLevel]map[string]preferenceRecord{
@@ -499,11 +499,14 @@ func (s *PreferencesService) DashboardLayout(ctx context.Context, userID string)
 
 // DashboardOverrides returns persisted go-dashboard layout overrides, if any.
 func (s *PreferencesService) DashboardOverrides(ctx context.Context, userID string) DashboardLayoutOverrides {
-	prefs, err := s.Get(ctx, userID)
+	snapshot, err := s.Resolve(ctx, PreferencesResolveInput{
+		Scope: PreferenceScope{UserID: userID},
+		Keys:  []string{preferencesKeyDashboardPrefs},
+	})
 	if err != nil {
 		return normalizeDashboardOverrides(DashboardLayoutOverrides{})
 	}
-	return normalizeDashboardOverrides(prefs.DashboardPrefs)
+	return expandDashboardOverrides(snapshot.Effective[preferencesKeyDashboardPrefs])
 }
 
 type preferenceReadsKey struct{}
@@ -740,7 +743,16 @@ func (s *InMemoryPreferencesStore) recordsForWrite(level PreferenceLevel, scope 
 	}
 }
 
-func clonePreferenceRecords(in map[string]preferenceRecord) map[string]preferenceRecord {
+func clonePreferenceRecords(in map[string]preferenceRecord, keys []string) map[string]preferenceRecord {
+	if len(keys) > 0 {
+		out := make(map[string]preferenceRecord, len(keys))
+		for _, k := range keys {
+			if r, ok := in[k]; ok {
+				out[k] = r
+			}
+		}
+		return out
+	}
 	if len(in) == 0 {
 		return nil
 	}

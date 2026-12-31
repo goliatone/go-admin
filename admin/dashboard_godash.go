@@ -402,8 +402,11 @@ func (a dashboardAuthorizerAdapter) CanViewWidget(ctx context.Context, _ dashcmp
 	}
 	perm := strings.TrimSpace(spec.Permission)
 	resource := "dashboard"
-	if spec.Code == WidgetActivityFeed {
+	switch spec.Code {
+	case WidgetActivityFeed:
 		resource = "activity"
+	case WidgetNotifications:
+		resource = "notifications"
 	}
 	if perm != "" && !permissionAllowed(a.authorizer, ctx, perm, resource) {
 		return false

@@ -1310,6 +1310,16 @@ func TestActivityWidgetUsesProtectedFeed(t *testing.T) {
 			t.Fatal("denied widget read")
 		}
 		adm.WithAuthorizer(allowAll{})
+		// Registration can also record events in a sink-only host.
+		history, err := sink.List(ctx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		feed.page.Total = 143
+		value, err := adm.dashboardUserStatValue(viewer, "activity")
+		if err != nil || durable && (value != 143 || feed.lastFilter.Pagination.Limit != 1) || !durable && value != len(history) {
+			t.Fatalf("activity total %d, %v", value, err)
+		}
 		payload, err := widget.Handler(viewer, cfg)
 		if err != nil {
 			t.Fatal(err)

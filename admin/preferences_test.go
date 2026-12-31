@@ -247,12 +247,14 @@ func TestPreferencesPanelRequiresPermissions(t *testing.T) {
 }
 
 type countedThemeStore struct {
+	keys []string
 	PreferencesStore
 	reads int
 }
 
 func (s *countedThemeStore) Resolve(ctx context.Context, in PreferencesResolveInput) (PreferenceSnapshot, error) {
 	s.reads++
+	s.keys = in.Keys
 	return s.PreferencesStore.Resolve(ctx, in)
 }
 
@@ -1009,4 +1011,17 @@ func (p permissionAuthorizer) Can(ctx context.Context, action string, resource s
 		return false
 	}
 	return p.allowed[action]
+}
+
+func TestDashboardOnlyRequestsOverrides(t *testing.T) {
+	store := &countedThemeStore{PreferencesStore: NewInMemoryPreferencesStore()}
+	service := NewPreferencesService(store)
+	ctx := context.Background()
+	if _, err := service.SaveDashboardOverrides(ctx, "first", DashboardLayoutOverrides{Locale: "fr"}); err != nil {
+		t.Fatal(err)
+	}
+	got := service.DashboardOverrides(ctx, "first")
+	if got.Locale != "fr" || len(store.keys) != 1 || store.keys[0] != preferencesKeyDashboardPrefs {
+		t.Fatalf("overrides %+v keys %v", got, store.keys)
+	}
 }
