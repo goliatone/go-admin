@@ -1,11 +1,34 @@
 # Changelog
 
+# [0.149.2](https://github.com/goliatone/go-admin/compare/v0.149.1...v0.149.2) - (2026-12-31)
+
+## <!-- 26 -->🔄 Update
+
+- Update ESLint and TypeScript ESLint to resolve minimatch advisories
+
+Pin compatible lint tools and refresh the development lockfile so all consumers use the patched glob matcher. Keep lint rules and the reviewed baseline unchanged. ([da1c1f3](https://github.com/goliatone/go-admin/commit/da1c1f30688a792e7d6ec561818e02418643e859))  - (goliatone)
+
+## <!-- 29 -->👷 CI/CD
+
+- Regenerate the admin facade and check facade changes in productization CI ([b31adf5](https://github.com/goliatone/go-admin/commit/b31adf5156aaef77988e4444a736661a7296460c))  - (goliatone)
+
+## <!-- 30 -->📝 Other
+
+- Install checksum-verified git-cliff for release workflow tests ([5f95a59](https://github.com/goliatone/go-admin/commit/5f95a5914043812647f012a4676d70a1641d70da))  - (goliatone)
+
 # [0.149.1](https://github.com/goliatone/go-admin/compare/v0.149.0...v0.149.1) - (2026-12-31)
+
+
+New patch release: v0.149.1
 
 ## <!-- 1 -->🐛 Bug Fixes
 
 - Bug fixes and optimizations ([4962208](https://github.com/goliatone/go-admin/commit/49622086cd4d3eacbf251ca36d55dc3d22ddfdf3))  - (goliatone)
 - Optimize assets and queries ([a310e88](https://github.com/goliatone/go-admin/commit/a310e88b96979dfcd7da4ebd762da8379905c04f))  - (goliatone)
+
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.149.1 ([5f9e647](https://github.com/goliatone/go-admin/commit/5f9e647a4e6b6b8ad63354e753a94cb73c109f68))  - (goliatone)
 
 ## <!-- 17 -->➖ Remove
 
