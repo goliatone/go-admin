@@ -120,5 +120,17 @@ jobs:
       - name: Validate committed root module archive
         run: GOWORK=off go run ./cmd/go-admin-release-check
 
+      - name: Install git-cliff for release tests
+        env:
+          VERSION: '2.14.2'
+          SHA256: 24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o git-cliff.tar.gz \
+            "https://github.com/orhun/git-cliff/releases/download/v$VERSION/git-cliff-$VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  git-cliff.tar.gz" | sha256sum -c -
+          tar -xzf git-cliff.tar.gz "git-cliff-$VERSION/git-cliff"
+          echo "$RUNNER_TEMP/git-cliff-$VERSION" >> "$GITHUB_PATH"
+
       - name: Validate release preparation and rollback
         run: bash ./tools/test_release_workflow.sh
