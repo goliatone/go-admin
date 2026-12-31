@@ -196,6 +196,10 @@ When a catalog entry exists, the feature flags API includes `description` for
 that flag. For localization later, supply a custom resolver via
 `admin.Dependencies.FeatureCatalogResolver`.
 
+## Review feature flags
+
+Open **Feature Flags** and choose who the flags apply to under **Scope**. For a tenant, organization or user, select or enter a **Scope ID**. Choose **Apply scope**, then filter by key. Expand a key to read its description when available. **Effective** shows the resolved value. With update access, choose **Enabled**, **Disabled** or **Default** under **Update**. Default removes the override for this scope.
+
 ## Runtime Overrides (Feature Flags API)
 
 Runtime overrides are only available when the configured gate implements

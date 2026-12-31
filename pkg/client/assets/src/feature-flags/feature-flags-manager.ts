@@ -40,12 +40,18 @@ const ACTION_OPTIONS: ActionMenuOption[] = [
 const FLAG_TABLE_COLUMN_COUNT = 6;
 
 const ICONS: Record<string, string> = {
-  check: '<svg class="w-4 h-4 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>',
-  x: '<svg class="w-4 h-4 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>',
-  minus: '<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4"/></svg>',
-  chevronDown: '<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>',
-  chevronRight: '<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>',
+  check: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>',
+  x: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>',
+  minus: '<svg class="w-4 h-4 flag-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4"/></svg>',
+  chevronDown: '<svg class="w-4 h-4 flag-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>',
+  chevronRight: '<svg class="w-4 h-4 flag-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>',
 };
+
+function closeMenu(dropdown: HTMLElement): void {
+  dropdown.hidePopover?.();
+  dropdown.classList.add('hidden');
+  dropdown.previousElementSibling?.setAttribute('aria-expanded', 'false');
+}
 
 export class FeatureFlagsManager {
   private config: FeatureFlagsConfig;
@@ -61,6 +67,7 @@ export class FeatureFlagsManager {
   private tableBody: HTMLTableSectionElement | null = null;
   private emptyState: HTMLElement | null = null;
 
+  private loadVersion = 0;
   private allFlags: Flag[] = [];
   private isMutable = false;
   private expandedKeys = new Set<string>();
@@ -85,6 +92,7 @@ export class FeatureFlagsManager {
     this.bindEvents();
     this.initScopeSearch();
     this.syncFromQuery();
+    this.scopeIdInput?.addEventListener('input', () => this.resetResults('Apply scope to view flags.'));
     this.loadFlags();
   }
 
@@ -118,9 +126,9 @@ export class FeatureFlagsManager {
     this.refreshBtn?.addEventListener('click', () => this.loadFlags());
     this.searchInput?.addEventListener('input', () => this.renderFlags(this.allFlags, this.isMutable));
 
-    // Global click handler to close dropdowns
+    // Close only this table's menus.
     this.documentClickHandler = () => {
-      document.querySelectorAll('.action-menu-dropdown').forEach((d) => d.classList.add('hidden'));
+      this.tableBody?.querySelectorAll<HTMLElement>('.action-menu-dropdown').forEach(closeMenu);
     };
     document.addEventListener('click', this.documentClickHandler);
   }
@@ -147,16 +155,19 @@ export class FeatureFlagsManager {
         // When a result is selected, use its ID
         if (this.scopeIdInput) {
           this.scopeIdInput.value = result.id;
+          this.resetResults('Apply scope to view flags.');
         }
       },
       onScopeChange: (scope) => {
         // When scope changes, clear the ID and reload
         if (scope === 'system') {
           this.loadFlags();
+        } else {
+          this.resetResults('Enter a scope ID and apply scope.');
         }
       },
       onClear: () => {
-        // Nothing to do on clear
+        this.resetResults('Enter a scope ID and apply scope.');
       },
     });
 
@@ -215,9 +226,10 @@ export class FeatureFlagsManager {
     const scope = params.get('scope') as ScopeType | null;
     const scopeId = params.get('scope_id');
 
+    if (scope && !['system', 'tenant', 'org', 'user'].includes(scope)) return;
     if (scope && this.scopeSearchBox) {
       this.scopeSearchBox.setScope(scope);
-      if (scopeId) {
+      if (scope !== 'system' && scopeId) {
         this.scopeSearchBox.setScopeId(scopeId);
       }
     } else {
@@ -259,8 +271,33 @@ export class FeatureFlagsManager {
     return { scope, scopeId, params };
   }
 
+  private resetResults(message: string): void {
+    this.loadVersion++;
+    this.allFlags = [];
+    this.isMutable = false;
+    if (this.mutableStateEl) this.mutableStateEl.textContent = '—';
+    if (this.tableBody) this.tableBody.innerHTML = '';
+    if (this.searchInput) this.searchInput.disabled = true;
+    this.emptyState?.classList.add('hidden');
+    const count = document.getElementById('flags-count');
+    if (count) count.textContent = '';
+    const status = document.getElementById('flags-status');
+    if (status) {
+      status.hidden = !message;
+      status.textContent = message;
+    }
+    const idField = document.getElementById('scope-id-container');
+    if (idField) idField.hidden = this.scopeSelect?.value === 'system';
+  }
+
   async loadFlags(): Promise<void> {
-    const { params } = this.buildScopeParams();
+    const { scope, scopeId, params } = this.buildScopeParams();
+    if (scope !== 'system' && !scopeId) {
+      this.resetResults('Enter a scope ID and apply scope.');
+      return;
+    }
+    this.resetResults('Loading flags…');
+    const version = this.loadVersion;
     this.syncUrl();
 
     const url = `${this.config.apiPath}?${params.toString()}`;
@@ -272,25 +309,33 @@ export class FeatureFlagsManager {
         const message = await readHTTPError(response, 'Failed to load flags.', {
           appendStatusToFallback: false,
         });
+        if (version !== this.loadVersion) return;
+        this.resetResults('Could not load flags. Select Refresh to retry.');
         this.toast?.error(message);
         return;
       }
 
       const payload: FlagsPayload = await response.json();
+      if (version !== this.loadVersion) return;
+      const status = document.getElementById('flags-status');
+      if (status) status.hidden = true;
+      if (this.searchInput) this.searchInput.disabled = false;
       this.isMutable = !!payload.mutable;
 
       if (this.mutableStateEl) {
-        this.mutableStateEl.textContent = this.isMutable ? 'Yes' : 'No';
+        this.mutableStateEl.textContent = this.isMutable ? 'Available' : 'Read only';
       }
 
       this.allFlags = payload.flags || [];
       this.renderFlags(this.allFlags, this.isMutable);
     } catch (err) {
-      this.toast?.error('Failed to load flags.');
+      if (version !== this.loadVersion) return;
+      this.resetResults('Could not load flags. Select Refresh to retry.');
     }
   }
 
   async updateFlag(key: string, state: OverrideState): Promise<void> {
+    const version = this.loadVersion;
     const { scope, scopeId } = this.buildScopeParams();
 
     if (scope !== 'system' && !scopeId) {
@@ -330,7 +375,7 @@ export class FeatureFlagsManager {
       this.toast?.error('Failed to update flag.');
     }
 
-    await this.loadFlags();
+    if (version === this.loadVersion) await this.loadFlags();
   }
 
   private renderFlags(flags: Flag[], mutable: boolean): void {
@@ -344,6 +389,8 @@ export class FeatureFlagsManager {
       : flags;
 
     this.pruneExpandedKeys(flags);
+    const count = document.getElementById('flags-count');
+    if (count) count.textContent = searchTerm ? filtered.length + ' of ' + flags.length : String(flags.length);
 
     if (filtered.length === 0) {
       this.emptyState.classList.remove('hidden');
@@ -388,15 +435,16 @@ export class FeatureFlagsManager {
     const isExpanded = hasDescription && this.expandedKeys.has(key);
 
     const row = document.createElement('tr');
+    row.className = 'admin-datagrid__row';
     row.innerHTML = `
-      <td class="px-5 py-4 text-sm">
-        ${hasDescription ? this.renderKeyToggle(key, isExpanded) : `<div class="text-gray-900 font-mono">${escapeHtml(key)}</div>`}
+      <td class="px-4 py-3 text-sm">
+        ${hasDescription ? this.renderKeyToggle(key, isExpanded) : `<div class="font-mono">${escapeHtml(key)}</div>`}
       </td>
-      <td class="px-5 py-4 text-sm">${effectiveBadge}</td>
-      <td class="px-5 py-4 text-sm text-gray-600 capitalize">${escapeHtml(source)}</td>
-      <td class="px-5 py-4 text-sm text-gray-600">${defaultValue}</td>
-      <td class="px-5 py-4 text-sm">${overrideBadge}</td>
-      <td class="px-5 py-4 text-sm">${this.renderActionMenu(key, currentVal, !mutable)}</td>
+      <td class="px-4 py-3 text-sm">${effectiveBadge}</td>
+      <td class="px-4 py-3 text-sm flag-muted capitalize">${escapeHtml(source)}</td>
+      <td class="px-4 py-3 text-sm flag-muted">${defaultValue}</td>
+      <td class="px-4 py-3 text-sm">${overrideBadge}</td>
+      <td class="px-4 py-3 text-sm">${this.renderActionMenu(key, currentVal, !mutable)}</td>
     `;
 
     if (!isExpanded) {
@@ -412,7 +460,7 @@ export class FeatureFlagsManager {
     return `
       <button
         type="button"
-        class="feature-flag-key-toggle inline-flex max-w-full items-center gap-2 rounded text-left font-mono text-gray-900 hover:text-admin-accent focus:outline-none focus:ring-2 focus:ring-admin-accent focus:ring-offset-2"
+        class="feature-flag-key-toggle inline-flex max-w-full items-center gap-2 rounded text-left font-mono"
         data-flag-key="${escapeAttribute(key)}"
         aria-expanded="${isExpanded ? 'true' : 'false'}"
         aria-controls="${escapeAttribute(detailId)}"
@@ -428,11 +476,11 @@ export class FeatureFlagsManager {
     const key = flag.key || '';
     const row = document.createElement('tr');
     row.id = this.descriptionRowId(key);
-    row.className = 'feature-flag-description-row bg-gray-50';
+    row.className = 'feature-flag-description-row';
     row.dataset.flagDetailKey = key;
     row.innerHTML = `
-      <td colspan="${FLAG_TABLE_COLUMN_COUNT}" class="px-5 py-4 text-sm text-gray-600">
-        <div class="max-w-4xl leading-6">${escapeHtml(String(flag.description || '').trim())}</div>
+      <td colspan="${FLAG_TABLE_COLUMN_COUNT}" class="px-4 py-3 text-sm flag-muted">
+        <div class="max-w-4xl leading-6 wrap-anywhere">${escapeHtml(String(flag.description || '').trim())}</div>
       </td>
     `;
     return row;
@@ -471,6 +519,9 @@ export class FeatureFlagsManager {
           this.expandedKeys.add(key);
         }
         this.renderFlags(this.allFlags, this.isMutable);
+        this.tableBody?.querySelectorAll<HTMLButtonElement>('.feature-flag-key-toggle').forEach((item) => {
+          if (item.dataset.flagKey === key) item.focus({ preventScroll: true });
+        });
       });
     });
   }
@@ -503,15 +554,15 @@ export class FeatureFlagsManager {
     const currentOption = ACTION_OPTIONS.find((o) => o.value === currentValue);
 
     return `
-      <div class="relative action-menu ${disabledClass}" data-flag-key="${escapeHtml(key)}">
-        <button type="button" class="action-menu-trigger inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-0" ${disabled ? 'disabled' : ''}>
+      <div class="relative action-menu ${disabledClass}" data-flag-key="${escapeAttribute(key)}">
+        <button type="button" aria-label="Update ${escapeAttribute(key)}" aria-expanded="false" class="action-menu-trigger btn btn-secondary gap-2" ${disabled ? 'disabled' : ''}>
           <span class="action-menu-label">${currentOption?.label || 'Default'}</span>
           ${ICONS.chevronDown}
         </button>
-        <div class="action-menu-dropdown hidden absolute right-0 mt-1 w-36 bg-white border border-gray-200 rounded-lg shadow-lg z-20">
+        <div popover="manual" class="action-menu-dropdown hidden m-0 w-36 border rounded-lg shadow-lg">
           ${ACTION_OPTIONS.map(
             (opt) => `
-            <button type="button" data-value="${opt.value}" class="action-menu-item w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2 ${opt.value === currentValue ? 'bg-gray-50 font-medium' : ''}">
+            <button type="button" data-value="${opt.value}" aria-current="${opt.value === currentValue}" class="action-menu-item w-full text-left px-3 py-2 text-sm flex items-center gap-2">
               ${ICONS[opt.icon] || ''}
               ${opt.label}
             </button>
@@ -523,7 +574,7 @@ export class FeatureFlagsManager {
   }
 
   private wireActionMenus(): void {
-    document.querySelectorAll('.action-menu').forEach((menu) => {
+    this.tableBody?.querySelectorAll('.action-menu').forEach((menu) => {
       const trigger = menu.querySelector<HTMLButtonElement>('.action-menu-trigger');
       const dropdown = menu.querySelector<HTMLElement>('.action-menu-dropdown');
       const items = menu.querySelectorAll<HTMLButtonElement>('.action-menu-item');
@@ -533,18 +584,33 @@ export class FeatureFlagsManager {
 
       trigger.addEventListener('click', (e) => {
         e.stopPropagation();
-        // Close other open menus
-        document.querySelectorAll('.action-menu-dropdown').forEach((d) => {
-          if (d !== dropdown) d.classList.add('hidden');
-        });
-        dropdown.classList.toggle('hidden');
+        const opening = dropdown.classList.contains('hidden');
+        this.documentClickHandler?.();
+        if (!opening) return;
+        trigger.setAttribute('aria-expanded', 'true');
+        dropdown.classList.remove('hidden');
+        // Use the top layer so the scrollable table cannot clip the last row.
+        if (dropdown.showPopover) {
+          dropdown.showPopover();
+          const rect = trigger.getBoundingClientRect();
+          dropdown.style.left = Math.max(4, rect.right - dropdown.offsetWidth) + 'px';
+          const above = rect.bottom + dropdown.offsetHeight + 4 > window.innerHeight;
+          dropdown.style.top = (above ? rect.top - dropdown.offsetHeight - 4 : rect.bottom + 4) + 'px';
+        }
+        dropdown.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+      });
+      menu.addEventListener('keydown', (event) => {
+        if ((event as KeyboardEvent).key === 'Escape') {
+          closeMenu(dropdown);
+          trigger.focus();
+        }
       });
 
       items.forEach((item) => {
         item.addEventListener('click', async (e) => {
           e.stopPropagation();
           const value = item.dataset.value as OverrideState;
-          dropdown.classList.add('hidden');
+          closeMenu(dropdown);
           await this.updateFlag(key, value);
         });
       });
