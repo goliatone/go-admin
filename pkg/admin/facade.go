@@ -20,6 +20,7 @@ import (
 	"github.com/goliatone/go-crud/gql/registrar"
 	"github.com/goliatone/go-dashboard/components/dashboard"
 	errors "github.com/goliatone/go-errors"
+	"github.com/goliatone/go-featuregate/store"
 	"github.com/goliatone/go-formgen/pkg/orchestrator"
 	"github.com/goliatone/go-formgen/pkg/renderers/vanilla/components"
 	"github.com/goliatone/go-notifications/pkg/storage"
@@ -634,6 +635,8 @@ var (
 	ErrDoctorActionNotRunnable                        = core.ErrDoctorActionNotRunnable
 	ErrDoctorActionUnavailable                        = core.ErrDoctorActionUnavailable
 	ErrDoctorCheckNotFound                            = core.ErrDoctorCheckNotFound
+	ErrEditorialConflict                              = core.ErrEditorialConflict
+	ErrEditorialShortcut                              = core.ErrEditorialShortcut
 	ErrFeatureDisabled                                = core.ErrFeatureDisabled
 	ErrForbidden                                      = core.ErrForbidden
 	ErrInvalidCommandRunMemoryStoreConfig             = core.ErrInvalidCommandRunMemoryStoreConfig
@@ -1025,6 +1028,7 @@ type (
 	DynamicPanelFactory                               = core.DynamicPanelFactory
 	DynamicPanelFactoryOption                         = core.DynamicPanelFactoryOption
 	DynamicPanelHooks                                 = core.DynamicPanelHooks
+	EditorialBinding                                  = core.EditorialBinding
 	EffectiveScope                                    = core.EffectiveScope
 	EnhancedActionNegotiationConfig                   = core.EnhancedActionNegotiationConfig
 	EnhancedActionRuntimeOptions                      = core.EnhancedActionRuntimeOptions
@@ -2753,6 +2757,10 @@ func NewOrganizationsModule() *OrganizationsModule {
 
 func NewPermissionsDebugPanel(admin *Admin) *PermissionsDebugPanel {
 	return core.NewPermissionsDebugPanel(admin)
+}
+
+func NewPreferenceFlagStore(prefs PreferencesStore) store.ReadWriter {
+	return core.NewPreferenceFlagStore(prefs)
 }
 
 func NewPreferencesModule() *PreferencesModule {
