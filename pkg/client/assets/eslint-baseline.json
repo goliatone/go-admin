@@ -447,18 +447,6 @@
       "rule": "complexity"
     },
     {
-      "file": "src/feature-flags/feature-flags-manager.ts",
-      "line": 288,
-      "column": 14,
-      "rule": "@typescript-eslint/no-unused-vars"
-    },
-    {
-      "file": "src/feature-flags/feature-flags-manager.ts",
-      "line": 329,
-      "column": 14,
-      "rule": "@typescript-eslint/no-unused-vars"
-    },
-    {
       "file": "src/feature-flags/scope-search/scope-search-box.ts",
       "line": 17,
       "column": 7,

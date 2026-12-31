@@ -335,7 +335,7 @@ export class FeatureFlagsManager {
 
       this.allFlags = payload.flags;
       this.renderFlags(this.allFlags, this.isMutable);
-    } catch (err) {
+    } catch {
       if (version !== this.loadVersion) return;
       this.resetResults('Could not load flags. Select Refresh to retry.');
     }
@@ -384,7 +384,7 @@ export class FeatureFlagsManager {
       } else {
         this.toast?.success('Flag updated.');
       }
-    } catch (err) {
+    } catch {
       failed = true;
       this.toast?.error('Failed to update flag.');
     } finally {

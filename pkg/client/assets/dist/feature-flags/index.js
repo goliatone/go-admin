@@ -327,35 +327,35 @@ var A = class {
       return;
     }
     this.resetResults("Loading flags…");
-    const a = this.loadVersion, l = s.toString();
-    window.history.replaceState(window.history.state, "", window.location.pathname + "?" + l + window.location.hash);
+    const a = this.loadVersion, o = s.toString();
+    window.history.replaceState(window.history.state, "", window.location.pathname + "?" + o + window.location.hash);
     const r = `${this.config.apiPath}?${s.toString()}`;
     try {
-      const i = await F(r, { headers: { Accept: "application/json" } });
-      if (!i.ok) {
-        const c = await B(i, "Failed to load flags.", { appendStatusToFallback: !1 });
+      const n = await F(r, { headers: { Accept: "application/json" } });
+      if (!n.ok) {
+        const c = await B(n, "Failed to load flags.", { appendStatusToFallback: !1 });
         if (a !== this.loadVersion) return;
         this.resetResults("Could not load flags. Select Refresh to retry."), this.toast?.error(c);
         return;
       }
-      const n = await i.json();
+      const i = await n.json();
       if (a !== this.loadVersion) return;
-      if (n.scope !== e || (n.scope_id ?? "") !== t || typeof n.mutable != "boolean" || !Array.isArray(n.flags) || !n.flags.every((c) => typeof c?.key == "string" && c.key.trim() && typeof c.effective == "boolean") || l !== this.buildScopeParams().params.toString()) {
+      if (i.scope !== e || (i.scope_id ?? "") !== t || typeof i.mutable != "boolean" || !Array.isArray(i.flags) || !i.flags.every((c) => typeof c?.key == "string" && c.key.trim() && typeof c.effective == "boolean") || o !== this.buildScopeParams().params.toString()) {
         this.resetResults("Invalid flag response. Select Refresh to retry.");
         return;
       }
-      this.loadedScope = l;
+      this.loadedScope = o;
       const d = document.getElementById("flags-status");
-      d && (d.hidden = !0), this.searchInput && (this.searchInput.disabled = !1), this.isMutable = n.mutable, this.mutableStateEl && (this.mutableStateEl.textContent = this.isMutable ? "Available" : "Read only"), this.allFlags = n.flags, this.renderFlags(this.allFlags, this.isMutable);
+      d && (d.hidden = !0), this.searchInput && (this.searchInput.disabled = !1), this.isMutable = i.mutable, this.mutableStateEl && (this.mutableStateEl.textContent = this.isMutable ? "Available" : "Read only"), this.allFlags = i.flags, this.renderFlags(this.allFlags, this.isMutable);
     } catch {
       if (a !== this.loadVersion) return;
       this.resetResults("Could not load flags. Select Refresh to retry.");
     }
   }
   async updateFlag(e, t) {
-    if (this.saving || !this.isMutable || !this.allFlags.some((o) => o.key === e)) return;
-    const { scope: s, scopeId: a, params: l } = this.buildScopeParams();
-    if (this.loadedScope !== l.toString()) {
+    if (this.saving || !this.isMutable || !this.allFlags.some((l) => l.key === e)) return;
+    const { scope: s, scopeId: a, params: o } = this.buildScopeParams();
+    if (this.loadedScope !== o.toString()) {
       this.resetResults("Apply scope to view flags.");
       return;
     }
@@ -364,65 +364,65 @@ var A = class {
       scope: s
     };
     a && (r.scope_id = a);
-    let i = "POST";
-    t === "unset" ? i = "DELETE" : r.enabled = t === "enabled", this.saving = !0, this.resetResults("Saving flag…");
-    const n = this.loadVersion, d = [
+    let n = "POST";
+    t === "unset" ? n = "DELETE" : r.enabled = t === "enabled", this.saving = !0, this.resetResults("Saving flag…");
+    const i = this.loadVersion, d = [
       this.scopeSelect,
       this.scopeIdInput,
       this.applyScopeBtn,
       this.refreshBtn
-    ].filter((o) => o && !o.disabled);
-    d.forEach((o) => {
-      o && (o.disabled = !0);
+    ].filter((l) => l && !l.disabled);
+    d.forEach((l) => {
+      l && (l.disabled = !0);
     });
     let c = !1;
     try {
-      const o = await F(this.config.apiPath, {
-        method: i,
+      const l = await F(this.config.apiPath, {
+        method: n,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(r)
       });
-      if (o.ok)
+      if (l.ok)
         this.toast?.success("Flag updated.");
       else {
         c = !0;
-        const p = await B(o, "Failed to update flag.", { appendStatusToFallback: !1 });
+        const p = await B(l, "Failed to update flag.", { appendStatusToFallback: !1 });
         this.toast?.error(p);
       }
     } catch {
       c = !0, this.toast?.error("Failed to update flag.");
     } finally {
-      this.saving = !1, d.forEach((o) => {
-        o && (o.disabled = !1);
+      this.saving = !1, d.forEach((l) => {
+        l && (l.disabled = !1);
       });
     }
-    n === this.loadVersion && (c ? this.resetResults("Could not update flag. Refresh to check the current value.") : await this.loadFlags());
+    i === this.loadVersion && (c ? this.resetResults("Could not update flag. Refresh to check the current value.") : await this.loadFlags());
   }
   renderFlags(e, t) {
     if (!this.tableBody || !this.emptyState) return;
     this.tableBody.innerHTML = "";
     const s = (this.searchInput?.value || "").toLowerCase().trim(), a = s ? e.filter((r) => r.key && r.key.toLowerCase().includes(s)) : e;
     this.pruneExpandedKeys(e);
-    const l = document.getElementById("flags-count");
-    if (l && (l.textContent = s ? a.length + " of " + e.length : String(e.length)), a.length === 0) {
+    const o = document.getElementById("flags-count");
+    if (o && (o.textContent = s ? a.length + " of " + e.length : String(e.length)), a.length === 0) {
       this.emptyState.classList.remove("hidden");
       return;
     }
     this.emptyState.classList.add("hidden"), a.forEach((r) => {
-      this.createFlagRows(r, t).forEach((i) => this.tableBody.appendChild(i));
+      this.createFlagRows(r, t).forEach((n) => this.tableBody.appendChild(n));
     }), this.wireKeyToggles(), this.wireActionMenus();
   }
   createFlagRows(e, t) {
-    const s = e.effective ? "Enabled" : "Disabled", a = this.badge(s, e.effective ? "on" : "off"), l = e.override?.inherited_from === "system" ? "System override" : e.source || "unknown", r = e.default && e.default.set ? e.default.value ? "Enabled" : "Disabled" : "—", i = this.normalizeOverrideState(e), n = e.override && e.override.value !== void 0 ? e.override.value ? "Enabled" : "Disabled" : "—", d = i === "enabled" || i === "disabled" ? n : "Default", c = this.badge(d, i === "enabled" ? "on" : i === "disabled" ? "off" : "neutral"), o = this.currentOverrideValue(e), p = e.key || "", w = this.hasDescription(e), x = w && this.expandedKeys.has(p), g = document.createElement("tr");
+    const s = e.effective ? "Enabled" : "Disabled", a = this.badge(s, e.effective ? "on" : "off"), o = e.override?.inherited_from === "system" ? "System override" : e.source || "unknown", r = e.default && e.default.set ? e.default.value ? "Enabled" : "Disabled" : "—", n = this.normalizeOverrideState(e), i = e.override && e.override.value !== void 0 ? e.override.value ? "Enabled" : "Disabled" : "—", d = n === "enabled" || n === "disabled" ? i : "Default", c = this.badge(d, n === "enabled" ? "on" : n === "disabled" ? "off" : "neutral"), l = this.currentOverrideValue(e), p = e.key || "", w = this.hasDescription(e), x = w && this.expandedKeys.has(p), g = document.createElement("tr");
     return g.className = "admin-datagrid__row", g.innerHTML = `
       <td class="px-4 py-3 text-sm">
         ${w ? this.renderKeyToggle(p, x) : `<div class="font-mono">${u(p)}</div>`}
       </td>
       <td class="px-4 py-3 text-sm">${a}</td>
-      <td class="px-4 py-3 text-sm flag-muted capitalize">${u(l)}</td>
+      <td class="px-4 py-3 text-sm flag-muted capitalize">${u(o)}</td>
       <td class="px-4 py-3 text-sm flag-muted">${r}</td>
       <td class="px-4 py-3 text-sm">${c}</td>
-      <td class="px-4 py-3 text-sm">${this.renderActionMenu(p, o, !t)}</td>
+      <td class="px-4 py-3 text-sm">${this.renderActionMenu(p, l, !t)}</td>
     `, x ? [g, this.createDescriptionRow(e)] : [g];
   }
   renderKeyToggle(e, t) {
@@ -486,11 +486,11 @@ var A = class {
     return t === "enabled" ? "enabled" : t === "disabled" ? "disabled" : "unset";
   }
   renderActionMenu(e, t, s) {
-    const a = s ? "opacity-50 pointer-events-none" : "", l = I.find((r) => r.value === t);
+    const a = s ? "opacity-50 pointer-events-none" : "", o = I.find((r) => r.value === t);
     return `
       <div class="relative action-menu ${a}" data-flag-key="${S(e)}">
         <button type="button" aria-label="Update ${S(e)}" aria-expanded="false" class="action-menu-trigger btn btn-secondary gap-2" ${s ? "disabled" : ""}>
-          <span class="action-menu-label">${l?.label || "Default"}</span>
+          <span class="action-menu-label">${o?.label || "Default"}</span>
           ${y.chevronDown}
         </button>
         <div popover="manual" class="action-menu-dropdown hidden m-0 w-36 border rounded-lg shadow-lg">
@@ -506,27 +506,27 @@ var A = class {
   }
   wireActionMenus() {
     this.tableBody?.querySelectorAll(".action-menu").forEach((e) => {
-      const t = e.querySelector(".action-menu-trigger"), s = e.querySelector(".action-menu-dropdown"), a = e.querySelectorAll(".action-menu-item"), l = e.dataset.flagKey;
-      !t || !s || !l || (t.addEventListener("click", (r) => {
+      const t = e.querySelector(".action-menu-trigger"), s = e.querySelector(".action-menu-dropdown"), a = e.querySelectorAll(".action-menu-item"), o = e.dataset.flagKey;
+      !t || !s || !o || (t.addEventListener("click", (r) => {
         r.stopPropagation();
-        const i = s.classList.contains("hidden");
-        if (this.documentClickHandler?.(), !!i) {
+        const n = s.classList.contains("hidden");
+        if (this.documentClickHandler?.(), !!n) {
           if (t.setAttribute("aria-expanded", "true"), s.classList.remove("hidden"), s.showPopover) {
             s.showPopover();
-            const n = t.getBoundingClientRect();
-            s.style.left = Math.max(4, n.right - s.offsetWidth) + "px";
-            const d = n.bottom + s.offsetHeight + 4 > window.innerHeight;
-            s.style.top = (d ? n.top - s.offsetHeight - 4 : n.bottom + 4) + "px";
+            const i = t.getBoundingClientRect();
+            s.style.left = Math.max(4, i.right - s.offsetWidth) + "px";
+            const d = i.bottom + s.offsetHeight + 4 > window.innerHeight;
+            s.style.top = (d ? i.top - s.offsetHeight - 4 : i.bottom + 4) + "px";
           }
           s.querySelector('[aria-current="true"]')?.focus({ preventScroll: !0 });
         }
       }), e.addEventListener("keydown", (r) => {
         r.key === "Escape" && (v(s), t.focus());
       }), a.forEach((r) => {
-        r.addEventListener("click", async (i) => {
-          i.stopPropagation();
-          const n = r.dataset.value;
-          v(s), await this.updateFlag(l, n);
+        r.addEventListener("click", async (n) => {
+          n.stopPropagation();
+          const i = r.dataset.value;
+          v(s), await this.updateFlag(o, i);
         });
       }));
     });
