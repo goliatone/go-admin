@@ -403,25 +403,56 @@ func submittedByForm(t *testing.T, form string) url.Values {
 	}
 	values := url.Values{}
 	for node := range root.Descendants() {
-		attributes := map[string]string{}
-		for _, attribute := range node.Attr {
-			attributes[attribute.Key] = attribute.Val
-		}
+		attributes := nodeAttributesForTest(node)
 		if _, disabled := attributes["disabled"]; disabled || attributes["name"] == "" {
 			continue
 		}
 		switch node.Data {
 		case "input":
-			values.Add(attributes["name"], attributes["value"])
+			if _, checked := attributes["checked"]; checked || attributes["type"] != "checkbox" {
+				values.Add(attributes["name"], attributes["value"])
+			}
 		case "textarea":
 			text := ""
 			if node.FirstChild != nil {
 				text = node.FirstChild.Data
 			}
 			values.Add(attributes["name"], text)
+		case "select":
+			for _, choice := range chosenOptionsForTest(node) {
+				values.Add(attributes["name"], choice)
+			}
 		}
 	}
 	return values
+}
+
+// chosenOptionsForTest returns what a browser sends for a menu. Without a choice, a
+// menu for a single one shows its first option.
+func chosenOptionsForTest(menu *nethtml.Node) []string {
+	var options, chosen []string
+	for option := range menu.Descendants() {
+		if option.Data != "option" {
+			continue
+		}
+		attributes := nodeAttributesForTest(option)
+		options = append(options, attributes["value"])
+		if _, selected := attributes["selected"]; selected {
+			chosen = append(chosen, attributes["value"])
+		}
+	}
+	if _, multiple := nodeAttributesForTest(menu)["multiple"]; chosen == nil && !multiple && len(options) > 0 {
+		return options[:1]
+	}
+	return chosen
+}
+
+func nodeAttributesForTest(node *nethtml.Node) map[string]string {
+	attributes := map[string]string{}
+	for _, attribute := range node.Attr {
+		attributes[attribute.Key] = attribute.Val
+	}
+	return attributes
 }
 
 func TestFormgenSchemaValidator_RenderForm_UsesPermissionMatrixComponent(t *testing.T) {

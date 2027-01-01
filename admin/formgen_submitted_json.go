@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -33,17 +34,31 @@ func (v *FormgenSchemaValidator) VisitJSONFields(
 	record map[string]any,
 	visit func(path []any, label string, value any),
 ) error {
-	form := &formgenFormReader{}
-	orchestrator := formgenorchestrator.New(
-		formgenorchestrator.WithRenderer(form),
-		formgenorchestrator.WithSchemaTransformer(formgenFieldTransformer()),
-	)
-	reader := &FormgenSchemaValidator{orchestrator: orchestrator, renderer: form.Name()}
-	if _, err := reader.RenderForm(ctx, schema, opts, formgenrender.RenderOptions{}); err != nil {
+	form, err := formgenEntry(ctx, schema, opts)
+	if err != nil {
 		return err
 	}
-	formgenJSONVisitor(visit).fields(form.Fields, record, formgenPlace{})
+	formgenJSONVisitor(visit).fields(form.Nested, record, formgenPlace{})
 	return nil
+}
+
+// formgenEntry returns an object with the fields of the form that a schema
+// describes. Like the forms themselves, it adds the version of JSON Schema that
+// go-formgen wants to know.
+func formgenEntry(ctx context.Context, schema map[string]any, opts SchemaValidationOptions) (formgenmodel.Field, error) {
+	if strings.TrimSpace(toString(schema["$schema"])) == "" {
+		document := map[string]any{}
+		maps.Copy(document, schema)
+		document["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+		schema = document
+	}
+	form := &formgenFormReader{}
+	reader := &FormgenSchemaValidator{renderer: form.Name(), orchestrator: formgenorchestrator.New(
+		formgenorchestrator.WithRenderer(form),
+		formgenorchestrator.WithSchemaTransformer(formgenFieldTransformer()),
+	)}
+	_, err := reader.RenderForm(ctx, schema, opts, formgenrender.RenderOptions{})
+	return formgenmodel.Field{Type: formgenmodel.FieldTypeObject, Nested: form.Fields}, err
 }
 
 // formgenFormReader is a renderer that keeps the form instead of drawing it.

@@ -73,6 +73,11 @@ func (p *Panel) Get(ctx AdminContext, id string) (map[string]any, error) {
 	if err := requirePermissionWithAuthorizer(p.authorizer, ctx.Context, p.permissions.View, p.name); err != nil {
 		return nil, err
 	}
+	return p.stored(ctx, id)
+}
+
+// stored returns a record for use on the server, whoever asks for it.
+func (p *Panel) stored(ctx AdminContext, id string) (map[string]any, error) {
 	if p.HasEditorialBinding() {
 		return p.editorial.Read(ctx, id)
 	}

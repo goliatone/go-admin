@@ -225,34 +225,37 @@ function isArrayFieldForCollection(field: HTMLInputElement | HTMLSelectElement |
   return config.multiple === true || config.multiple === 'true';
 }
 
+/** Returns how options may write a choice. go-formgen encodes numbers, so that 1 and "1" stay apart. */
+function optionValues(choice: any): string[] {
+  if (typeof choice !== 'number' && typeof choice !== 'boolean') return [String(choice)];
+  const encoded = btoa(JSON.stringify({ t: typeof choice, v: choice }));
+  return [String(choice), `__fg_enum_v1:${encoded.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`];
+}
+
 function setFieldValue(element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: any): void {
   if (value == null) return;
+  const options = (Array.isArray(value) ? value : [value]).flatMap(optionValues);
   if (element instanceof HTMLInputElement) {
     if (element.type === 'checkbox') {
-      if (Array.isArray(value)) {
-        element.checked = value.map(String).includes(element.value);
-      } else if (typeof value === 'boolean') {
-        element.checked = value;
-      } else {
-        element.checked = String(value) === element.value || value === true;
-      }
+      element.checked = typeof value === 'boolean' ? value : options.includes(element.value);
       return;
     }
     if (element.type === 'radio') {
-      element.checked = String(value) === element.value;
+      element.checked = options.includes(element.value);
       return;
     }
   }
-  if (element instanceof HTMLSelectElement && element.multiple) {
-    const values = Array.isArray(value) ? value.map(String) : [String(value)];
-    Array.from(element.options).forEach((opt) => {
-      opt.selected = values.includes(opt.value);
-    });
+  if (element instanceof HTMLSelectElement) {
+    const choices = Array.from(element.options).filter((option) => options.includes(option.value));
+    element.selectedIndex = -1;
+    choices.slice(0, element.multiple ? undefined : 1).forEach((option) => { option.selected = true; });
     return;
   }
   element.value = typeof value === 'object'
     ? JSON.stringify(value, null, element instanceof HTMLTextAreaElement ? 2 : 0)
     : String(value);
+  // Browsers would not send a form with a stored time that has seconds, or with decimals.
+  if (element.validity?.stepMismatch) element.setAttribute('step', 'any');
   const preview = element.closest('[data-json-editor]')?.querySelector('[data-json-editor-preview]');
   if (preview) preview.textContent = element.value;
 }
@@ -361,7 +364,81 @@ function fieldGroups(scope: HTMLElement): Map<string, FieldElement[]> {
   return groups;
 }
 
-type FieldState = { shown: string | undefined; value: any };
+// A secret that the page does not have is only named in its block or row, here.
+const HIDDEN = '_hidden';
+
+type HiddenNote = { fields?: string[]; again?: string[]; removed?: string[]; row?: string };
+
+/** Returns the part of a secret field that tells about its stored value. */
+function secretPart(control: HTMLElement): HTMLElement | null {
+  return control.closest('[data-component]')?.querySelector<HTMLElement>(':scope > [data-stored-value]') ?? null;
+}
+
+function isHidden(part: HTMLElement | null): boolean {
+  return part?.dataset.storedValue === 'true';
+}
+
+/** Returns what an object says about its hidden values, and the name that a field has in it. */
+function hiddenNote(values: any, path: string): { note?: HiddenNote; name: string } {
+  const parts = toPathParts(stripArrayFieldSuffix(path));
+  const name = parts.pop() ?? '';
+  return { note: (parts.length > 0 ? getByPath(values, parts.join('.')) : values)?.[HIDDEN], name };
+}
+
+/**
+ * Says next to a secret field that there is a stored value, or that a new one was
+ * not saved. Returns false if there is nothing to say.
+ */
+function tellStoredValue(controls: HTMLElement[], path: string | undefined, values: any): boolean {
+  const part = secretPart(controls[0]);
+  const { note, name } = hiddenNote(values, path ?? '');
+  const has = (names?: string[]) => names?.includes(name) ?? false;
+  const [stored, again] = [has(note?.fields), has(note?.again)];
+  if (!part || !(stored || again)) return false;
+  const text = part.querySelector<HTMLElement>('[data-stored-value-note]')!;
+  text.textContent = text.dataset[stored ? (again ? 'storedAgain' : 'stored') : 'again'] ?? '';
+  part.hidden = false;
+  if (!stored) return true;
+  part.dataset.storedValue = 'true';
+  const removal = part.querySelector<HTMLElement>('[data-stored-value-removal]');
+  if (removal) {
+    removal.hidden = false;
+    removal.querySelector('input')!.checked = has(note!.removed);
+  }
+  // The stored value counts as filled in.
+  controls.forEach((control) => {
+    ['required', 'aria-required', 'data-validation-required'].forEach((attribute) => control.removeAttribute(attribute));
+  });
+  return true;
+}
+
+/** Opens a menu without a choice where there is none. It would show its first option, and a save would store that. */
+function openWithoutChoice(field: FieldElement): void {
+  if (!(field instanceof HTMLSelectElement) || field.multiple || !field.options.length) return;
+  if (!field.querySelector('option[value=""]')) field.prepend(document.createElement('option'));
+  field.value = '';
+}
+
+/** Tells the server whether to remove a stored value that the page does not have. */
+function setRemoved(target: Record<string, any>, path: string, removed: boolean): void {
+  const { note, name } = hiddenNote(target, path);
+  if (note) note.removed = (note.removed ?? []).filter((other) => other !== name).concat(removed ? name : []);
+}
+
+/** Forgets the secrets of a block that comes from another list. Only its own list can keep them. */
+function forgetHidden(entry: any): any {
+  if (!entry || typeof entry !== 'object') return entry;
+  Object.values(entry).forEach(forgetHidden);
+  const note: HiddenNote | undefined = entry[HIDDEN];
+  if (note) entry[HIDDEN] = { again: [...(note.fields ?? []), ...(note.again ?? [])] };
+  return entry;
+}
+
+function isBlank(content: any): boolean {
+  return content == null || content === '' || (typeof content === 'object' && Object.keys(content).length === 0);
+}
+
+type FieldState = { shown: string | undefined; value: any; removed?: boolean };
 
 // Controls hold text. What a block or a row has stored is kept next to what its
 // controls show for it, so an untouched field keeps its objects, lists and numbers.
@@ -371,16 +448,21 @@ const storedFields = new WeakMap<HTMLElement, Map<string, FieldState>>();
 function readFields(scope: HTMLElement): Map<string, FieldState> {
   const stored = storedFields.get(scope);
   const fields = new Map<string, FieldState>();
-  const add = (path: string, content: any, value: any) => {
-    const shown = JSON.stringify(content);
+  const add = (control: HTMLElement, path: string, content: any, value: any) => {
+    const part = secretPart(control);
+    const hidden = isHidden(part);
+    const removed = hidden ? part!.querySelector<HTMLInputElement>('[data-stored-value-remove]')?.checked : undefined;
+    const shown = JSON.stringify(removed ? [content, removed] : content);
     const before = stored?.get(path);
-    fields.set(path, before && before.shown === shown ? before : { shown, value });
+    // An empty secret is left out, and the server keeps what it has.
+    const empty = part && before?.value === undefined && (isBlank(content) || (hidden && content === false));
+    fields.set(path, before && before.shown === shown ? before : { shown, value: empty ? undefined : value, removed });
   };
 
   fieldGroups(scope).forEach((group, path) => {
     const arrayField = group.some((field) => isArrayFieldForCollection(field, path));
     const value = arrayField ? readArrayFieldValues(group) : readFieldValue(group);
-    add(path, value, value);
+    add(group[0], path, value, value);
   });
 
   ownElements(scope, ROWS).forEach((list) => {
@@ -388,34 +470,35 @@ function readFields(scope: HTMLElement): Map<string, FieldState> {
     if (path === undefined) return;
     const rows = rowsOf(list).map(readRow);
     // An empty list is saved only where the block had a value for it.
-    const value = rows.length > 0 || stored?.has(path) ? rows.map((row) => row.value) : undefined;
-    add(path, rows.map((row) => row.shown), value);
+    const value = rows.length > 0 || stored?.get(path)?.value !== undefined ? rows.map((row) => row.value) : undefined;
+    add(list, path, rows.map((row) => row.shown), value);
   });
   return fields;
 }
 
-/** Reads the entry of a row. What its fields do not show, such as an id, stays in the entry. */
+/** Reads the entry of a row. */
 function readRow(row: HTMLElement): FieldState {
   const fields = readFields(row);
   const entry = fields.get('');
   if (entry) return entry;
   const shown = JSON.stringify(Array.from(fields, ([path, field]) => [path, field.shown]));
   const stored = storedFields.get(row)?.get('');
-  if (stored?.shown === shown) return stored;
-  const before = stored?.value;
-  const value = before && typeof before === 'object' && !Array.isArray(before) ? deepCloneJSON(before) : {};
-  return { shown, value: setFields(value, fields) };
+  return stored?.shown === shown ? stored : { shown, value: changeEntry(row, fields) };
 }
 
-function setFields(target: Record<string, any>, fields: Map<string, FieldState>): Record<string, any> {
-  fields.forEach(({ value }, path) => {
-    if (value !== undefined) setByPath(target, stripArrayFieldSuffix(path), value);
+/** Puts the fields of a block or a row into its entry. What they do not show, such as an id, stays there. */
+function changeEntry(scope: HTMLElement, fields: Map<string, FieldState>): Record<string, any> {
+  const before = storedFields.get(scope)?.get('')?.value;
+  const entry = before && typeof before === 'object' && !Array.isArray(before) ? deepCloneJSON(before) : {};
+  fields.forEach(({ value, removed }, path) => {
+    if (value !== undefined) setByPath(entry, stripArrayFieldSuffix(path), value);
+    if (removed !== undefined) setRemoved(entry, path, removed);
   });
-  return target;
+  return entry;
 }
 
 function collectBlockData(item: HTMLElement): Record<string, any> {
-  return setFields({}, readFields(item));
+  return changeEntry(item, readFields(item));
 }
 
 /** Shows a stored value in the fields that have the same path. */
@@ -442,11 +525,21 @@ function fillFields(scope: HTMLElement, values: any): void {
   const valueOf = (path: string | undefined) => (path === '' ? values : path && getByPath(values, path));
   fieldGroups(scope).forEach((group, path) => {
     const value = valueOf(path);
-    if (value !== undefined) fillGroup(group, path, value);
+    if (value != null) {
+      fillGroup(group, path, value);
+      return;
+    }
+    const isSecret = value === undefined && tellStoredValue(group, path, values);
+    // A required menu and one with a default show their option, and it is saved.
+    if (isSecret || !(group[0].required || group[0].querySelector('option[selected]'))) openWithoutChoice(group[0]);
   });
   ownElements(scope, ROWS).forEach((list) => {
-    const value = valueOf(pathInside(scope, list));
-    if (value === undefined) return;
+    const path = pathInside(scope, list);
+    const value = valueOf(path);
+    if (value === undefined) {
+      tellStoredValue([list], path, values);
+      return;
+    }
     rowsOf(list).forEach((row) => row.remove());
     // A value that is no list opens as its only entry.
     const entries = Array.isArray(value) ? value : value === null ? [] : [value];
@@ -454,12 +547,13 @@ function fillFields(scope: HTMLElement, values: any): void {
   });
 
   const stored = new Map<string, FieldState>();
-  readFields(scope).forEach(({ shown }, path) => {
+  readFields(scope).forEach(({ shown, value: content }, path) => {
     const value = valueOf(path);
-    if (value !== undefined) stored.set(path, { shown, value });
+    // A field without a value stays like that until somebody fills it in.
+    if (value !== undefined || content === false || isBlank(content)) stored.set(path, { shown, value });
   });
   storedFields.set(scope, stored);
-  if (scope.hasAttribute('data-formgen-array-item')) stored.set('', { shown: readRow(scope).shown, value: values });
+  stored.set('', { shown: readRow(scope).shown, value: values });
 }
 
 function collectTemplates(root: HTMLElement, config: BlockEditorConfig): Map<string, BlockTemplate> {
@@ -551,7 +645,7 @@ function validateBlock(
       `[name="${fieldName}"], [data-block-field-name="${fieldName}"]`
     );
 
-    if (!field) continue;
+    if (!field || isHidden(secretPart(field))) continue;
 
     let isEmpty = false;
     if (field instanceof HTMLInputElement) {
@@ -1542,7 +1636,7 @@ export function initBlockEditor(root: HTMLElement): void {
             const type = blockData._type;
             const template = type && findTemplate(templates, type);
             if (template) {
-              const newItem = createBlockItem(template, blockData);
+              const newItem = createBlockItem(template, forgetHidden(blockData));
               if (result) {
                 if (result.position === 'before') {
                   list.insertBefore(newItem, result.item);

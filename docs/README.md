@@ -70,6 +70,7 @@ the closest existing guide when conventions change.
 | Roles and role seeding | [GUIDE_ROLES.md](GUIDE_ROLES.md) |
 | Permission matrix | [GUIDES_PERMISSION_MATRIX.md](GUIDES_PERMISSION_MATRIX.md) |
 | Temporary admin password behavior | [GUIDE_ADMIN_TEMPORARY_PASSWORD.md](GUIDE_ADMIN_TEMPORARY_PASSWORD.md) |
+| Passwords and tokens stored in panel records and entries | [GUIDE_CRUD.md#sensitive-values](GUIDE_CRUD.md#sensitive-values) |
 
 ## CMS, Translation, And Content
 

@@ -22,10 +22,19 @@ type jsonMessages struct {
 }
 
 func (m jsonMessages) text(name, fallback string) string {
+	return m.translated(jsonEditorMessageKey+name, fallback)
+}
+
+// changedRow says why a row was not saved that somebody else has changed.
+func (m jsonMessages) changedRow() string {
+	return m.translated("formgen.storedValue.rowChanged", "Not saved: someone else has changed or removed this row, and it has values that this page does not show. "+
+		"Reload the page to see their version. If you save again, yours replaces it without those values.")
+}
+
+func (m jsonMessages) translated(key, fallback string) string {
 	if m.translator == nil {
 		return fallback
 	}
-	key := jsonEditorMessageKey + name
 	text, err := m.translator.Translate(m.locale, key)
 	if err != nil || text == key || strings.TrimSpace(text) == "" {
 		return fallback

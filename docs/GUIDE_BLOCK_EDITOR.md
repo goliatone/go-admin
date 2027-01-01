@@ -614,7 +614,32 @@ also applies to lists. A changed row keeps the keys that it does not show, such 
 an `id`.
 
 A block whose type has no template shows a note instead of fields and is saved as
-it is. In any other block, a key that the template does not have is not saved.
+it is. In any other block, a key that the template does not have stays as it is
+stored. The server drops it if the block definition has `additionalProperties:
+false`.
+
+Browsers round whole numbers above 2^53 in the JSON of a block. Store longer IDs as
+text.
+
+### Sensitive Fields
+
+The JSON of a block never contains the stored value of a [sensitive
+field](GUIDE_CRUD.md#sensitive-values). The reserved key `_hidden` names these
+fields, and the editor says next to each of them that a value is stored:
+
+```json
+{
+    "_type": "webhook",
+    "_schema": "webhook@v1.0.0",
+    "url": "https://example.com/hook",
+    "_hidden": { "fields": ["token"], "row": "b2Jz…-1-1!" }
+}
+```
+
+A save puts the value back into the same block of the same entry, also after the
+block has moved. To remove it, the editor adds the field to `_hidden.removed`.
+Keep `_hidden` if your own script changes the JSON of a block. A block that is
+dropped into another list asks for its sensitive values again.
 
 ---
 

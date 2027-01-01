@@ -614,6 +614,9 @@ func formFieldSchemaProperty(f Field) map[string]any {
 	if widget := mapWidget(f.Type); widget != "" {
 		prop["x-formgen:widget"] = widget
 	}
+	if normalizeFieldTypeKey(f.Type) == "password" {
+		prop["format"] = "password"
+	}
 	if f.Validation != "" {
 		prop["x-validation-source"] = "panel"
 	}
@@ -636,6 +639,9 @@ func mergeFormFieldSchemaBasics(prop map[string]any, field Field) {
 	}
 	if existingTitle, ok := prop["title"].(string); !ok || strings.TrimSpace(existingTitle) == "" {
 		prop["title"] = field.Label
+	}
+	if _, ok := prop["format"]; !ok && normalizeFieldTypeKey(field.Type) == "password" {
+		prop["format"] = "password"
 	}
 }
 

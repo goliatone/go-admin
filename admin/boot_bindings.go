@@ -165,6 +165,10 @@ func (p *panelBinding) List(c router.Context, locale string, opts boot.ListOptio
 	if err != nil {
 		return nil, 0, nil, nil, nil, err
 	}
+	records, err = p.admin.panelEntries(ctx, p.panel).hideAll(records)
+	if err != nil {
+		return nil, 0, nil, nil, nil, err
+	}
 	logCMSContentListTiming(ctx.Context, "panel_total", overallStarted,
 		"panel", p.name,
 		"locale", locale,
@@ -321,8 +325,18 @@ func (p *panelBinding) Detail(c router.Context, locale string, id string) (map[s
 		return nil, err
 	}
 
+	entries := p.admin.panelEntries(ctx, p.panel)
+	shown, err := entries.hide(record)
+	if err != nil {
+		return nil, err
+	}
+	form.Values, err = entries.hide(form.Values)
+	if err != nil {
+		return nil, err
+	}
+
 	res := map[string]any{
-		"data":     record,
+		"data":     shown,
 		"schema":   schema,
 		"form":     form,
 		"siblings": siblings,
@@ -398,7 +412,16 @@ func (p *panelBinding) Create(c router.Context, locale string, body map[string]a
 		return nil, ErrForbidden
 	}
 	ctx := p.admin.adminContextFromRequest(c, locale)
-	return p.panel.Create(ctx, body)
+	entries := p.admin.panelEntries(ctx, p.panel)
+	body, err := entries.complete("", body)
+	if err != nil {
+		return nil, err
+	}
+	created, err := p.panel.Create(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	return entries.hide(created)
 }
 
 func (p *panelBinding) Update(c router.Context, locale string, id string, body map[string]any) (map[string]any, error) {
@@ -409,13 +432,18 @@ func (p *panelBinding) Update(c router.Context, locale string, id string, body m
 	if err := p.autosaveConflictForUpdate(ctx, id, body); err != nil {
 		return nil, err
 	}
+	entries := p.admin.panelEntries(ctx, p.panel)
+	body, err := entries.complete(id, body)
+	if err != nil {
+		return nil, err
+	}
 	updated, err := p.panel.Update(ctx, id, body)
 	if err != nil {
 		return nil, err
 	}
 	updated = normalizeFallbackContextRecord(updated, locale)
 	applySourceTargetDriftContract(updated)
-	return updated, nil
+	return entries.hide(updated)
 }
 
 func (p *panelBinding) Delete(c router.Context, locale string, id string) error {
@@ -698,6 +726,10 @@ func (p *panelBinding) Action(c router.Context, locale, action string, body map[
 	ids := parseCommandIDs(body, c.Query(adminkeys.KeyID), c.Query(adminkeys.KeyIDs))
 	if p.panel.HasEditorialBinding() {
 		response, err := p.panel.RunActionResponse(adminCtx, action, body, ids)
+		if err != nil {
+			return boot.ActionResponse{}, err
+		}
+		response.Data, err = p.admin.panelEntries(adminCtx, p.panel).hide(response.Data)
 		return bootActionResponse(response), err
 	}
 	primaryID := resolvePrimaryActionID(body, ids)
@@ -1002,9 +1034,9 @@ func (p *panelBinding) persistWorkflowTransition(ctx AdminContext, primaryID str
 		return nil, err
 	}
 	if updated != nil {
-		data["record"] = updated
+		data["record"], err = p.admin.panelEntries(ctx, p.panel).hide(updated)
 	}
-	return data, nil
+	return data, err
 }
 
 func bootActionResponse(response ActionResponse) boot.ActionResponse {

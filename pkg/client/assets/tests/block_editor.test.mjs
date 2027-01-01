@@ -286,8 +286,8 @@ test('block editor starts the JSON editors of new blocks and saves JSON', async 
   assert.deepEqual([card.settings, card.layout], [{}, { grid: {} }]);
 });
 
-test('block editor keeps stored objects when a block moves to another editor', () => {
-  const doc = openCards([storedCard()], 2);
+/** Drags the first block into the second list of a page, and returns what that one saves. */
+function dragToOtherList(doc) {
   const data = new Map();
   const send = (target, type) => {
     const event = new window.Event(type, { bubbles: true, cancelable: true });
@@ -298,9 +298,11 @@ test('block editor keeps stored objects when a block moves to another editor', (
   };
   send(doc.querySelector('[data-block-drag-handle]'), 'dragstart');
   send(doc.querySelectorAll('[data-block-list]')[1], 'drop');
+  return JSON.parse(doc.querySelectorAll('[data-block-output]')[1].value);
+}
 
-  const output = doc.querySelectorAll('[data-block-output]')[1];
-  assert.deepEqual(JSON.parse(output.value), [storedCard()]);
+test('block editor keeps stored objects when a block moves to another editor', () => {
+  assert.deepEqual(dragToOtherList(openCards([storedCard()], 2)), [storedCard()]);
 });
 
 // Lists as go-formgen renders them for a block: one row per entry, made from a
@@ -408,7 +410,7 @@ test('block editor saves changed entries and keeps the others as they are', () =
   change(field(doc, 'points[1]'), '8');
   change(field(doc, 'links[0].label'), 'New');
   const [first] = storedLists();
-  const changed = { ...first.links[0], label: 'New', wide: false };
+  const changed = { ...first.links[0], label: 'New' };
   assert.deepEqual(getOutputPayload(doc)[0].points, ['a', '8', null, { x: 1 }]);
   assert.deepEqual(getOutputPayload(doc)[0].links, [changed, { label: 'B' }]);
 
@@ -535,6 +537,243 @@ test('block editor keeps the choices of radio buttons and relationships', () => 
   option.selected = false;
   input(option.parentElement);
   assert.deepEqual(getOutputPayload(doc)[1], { ...blocks[2], topics: ['1'] });
+});
+
+function openTemplate(template, blocks, editors = 1) {
+  const doc = setupEditor(`<form>${cardEditor.repeat(editors)}</form>`).window.document;
+  doc.querySelectorAll('[data-block-template]').forEach((element) => { element.innerHTML = template; });
+  doc.querySelector('[data-block-output]').value = JSON.stringify(blocks.map((block) => ({ _type: 'card', _schema: 'card@v1.0.0', ...block })));
+  initBlockEditors(doc);
+  return doc;
+}
+
+const payload = (doc) => getOutputPayload(doc).map(({ _type, _schema, ...block }) => block);
+
+test('block editor keeps the keys that no field shows', () => {
+  const template = `<input name="title" /><input name="seo.title" />${entries('links', `<input name="links[0].label" ${off} />`)}`;
+  const block = {
+    id: 'b1', _cms: { position: 0 }, title: 'One', legacy: { deep: [1] },
+    seo: { title: 'T', robots: null }, links: [{ id: 1, label: 'A' }, { id: 2, label: 'B', extra: [] }],
+  };
+  const doc = openTemplate(template, [block, { id: 'b2', title: 'Two' }]);
+  assert.deepEqual(payload(doc), [block, { id: 'b2', title: 'Two' }]);
+
+  change(field(doc, 'title'), 'New');
+  change(field(doc, 'seo.title'), 'S');
+  change(field(doc, 'links[1].label'), 'C');
+  const changed = { ...block, title: 'New', seo: { title: 'S', robots: null }, links: [block.links[0], { id: 2, label: 'C', extra: [] }] };
+  assert.deepEqual(payload(doc)[0], changed);
+
+  press(doc, 'remove', 'links[0]');
+  press(doc, 'add', 'links');
+  change(field(doc, 'links[1].label'), 'D');
+  click(doc.querySelector('[data-block-move-down]'));
+  const moved = { ...changed, links: [changed.links[1], { label: 'D' }] };
+  assert.deepEqual(payload(doc), [{ id: 'b2', title: 'Two' }, moved]);
+
+  click(doc.querySelector('[data-block-remove]'));
+  doc.querySelector('[data-block-add-select]').value = 'card';
+  click(doc.querySelector('[data-block-add]'));
+  assert.deepEqual(payload(doc), [moved, { title: '', seo: { title: '' } }]);
+});
+
+test('block editor leaves fields without a value alone until somebody fills them in', () => {
+  const options = '<option value="low">Low</option><option value="high">High</option>';
+  const template = `
+    <input name="title" /><input name="wide" type="checkbox" /><input name="seo.title" />
+    <select name="level">${options}</select><select name="tags" multiple>${options}</select><select name="must" required>${options}</select>
+    <textarea name="extra" data-json-editor-input="true">{}</textarea>
+    <input name="tone" type="radio" value="calm" /><input name="tone" type="radio" value="loud" />
+    <input name="size" value="M" />`;
+  const empty = { title: null, wide: null, seo: null, level: null, tags: null, must: null, extra: null, tone: null, size: null };
+  const doc = openTemplate(template, [{}, empty]);
+  // A required menu and a field with a default show a value, and that is stored.
+  assert.deepEqual(payload(doc), [{ must: 'low', size: 'M' }, empty]);
+  assert.deepEqual([field(doc, 'level').value, field(doc, 'level', 1).value, field(doc, 'must').value], ['', '', 'low']);
+
+  change(field(doc, 'level'), 'low');
+  change(field(doc, 'seo.title'), 'T');
+  field(doc, 'wide').checked = true;
+  change(field(doc, 'title', 1), 'New');
+  assert.deepEqual(payload(doc), [{ must: 'low', size: 'M', level: 'low', seo: { title: 'T' }, wide: true }, { ...empty, title: 'New' }]);
+
+  change(field(doc, 'level'), '');
+  field(doc, 'wide').checked = false;
+  change(field(doc, 'seo.title'), '');
+  assert.deepEqual(payload(doc)[0], { must: 'low', size: 'M' });
+});
+
+test('block editor finds stored numbers among the options of a menu', () => {
+  // This is how go-formgen writes the numbers 1, 2 and -1.5 as options.
+  const [one, two, other] = ['eyJ0IjoibnVtYmVyIiwidiI6MX0', 'eyJ0IjoibnVtYmVyIiwidiI6Mn0', 'eyJ0IjoibnVtYmVyIiwidiI6LTEuNX0'].map((value) => `__fg_enum_v1:${value}`);
+  const options = [one, two, other].map((value) => `<option value="${value}">${value}</option>`).join('');
+  const template = `
+    <select name="size">${options}</select><select name="sizes" multiple>${options}</select>
+    <input name="level" type="radio" value="${one}" /><input name="level" type="radio" value="${two}" />
+    <input name="levels[]" type="checkbox" value="${one}" /><input name="levels[]" type="checkbox" value="${two}" />`;
+  const block = { size: 2, sizes: [-1.5, 1], level: 2, levels: [2] };
+  const doc = openTemplate(template, [block]);
+  assert.deepEqual(payload(doc), [block]);
+  const chosen = (name) => Array.from(doc.querySelectorAll(`[data-block-item] [data-block-field-name="${name}"]`))
+    .flatMap((control) => (control.checked ? [control.value] : Array.from(control.selectedOptions ?? [], (option) => option.value)));
+  assert.deepEqual(['size', 'sizes', 'level', 'levels[]'].map(chosen), [[two], [one, other], [two], [two]]);
+
+  change(field(doc, 'size'), one);
+  assert.deepEqual(payload(doc), [{ ...block, size: one }]);
+});
+
+test('a stored time with seconds or a number with decimals does not stop the form', () => {
+  const inputs = '<input name="at" type="time" /><input name="price" type="number" /><input name="count" type="number" />';
+  const doc = openTemplate(inputs, [{ at: '10:20:30', price: 12.345, count: 3 }]);
+  assert.ok(doc.querySelector('form').checkValidity());
+  assert.deepEqual(['at', 'price', 'count'].map((name) => field(doc, name).step), ['any', 'any', '']);
+  change(field(doc, 'price'), '12.5');
+  assert.ok(doc.querySelector('form').checkValidity());
+});
+
+// A control for a secret as go-admin renders it for a block. The page only gets
+// the names of the secrets that are stored.
+const secret = (name, control, removal = true) => `
+  <div data-component="input">${control}
+    <div data-stored-value hidden><p id="fg-${name}-stored" data-stored-value-note data-stored="Stored" data-stored-again="Enter again or keep" data-again="Enter again"></p>${removal ? `
+      <div data-stored-value-removal hidden><input type="checkbox" id="fg-${name}-remove" data-block-ignore data-stored-value-remove /><label for="fg-${name}-remove">Remove</label></div>` : ''}
+    </div>
+  </div>`;
+
+const secrets = `
+  <input name="title" />
+  ${secret('key', '<input id="fg-key" name="key" aria-describedby="fg-key-stored" />')}
+  ${secret('must', '<input name="must" required data-validation-required="true" />', false)}
+  ${secret('level', '<select name="level"><option value="low">Low</option><option value="high">High</option></select>')}
+  ${secret('flag', '<input name="flag" type="checkbox" />')}
+  ${secret('vault', '<textarea name="vault" data-json-editor-input="true">{}</textarea>')}
+  ${secret('codes', entries('codes', `<input name="codes[0]" ${off} />`))}
+  ${secret('pass', '<input name="login.pass" />')}<input name="login.user" />
+  ${entries('rows', `<input name="rows[0].name" ${off} />${secret('pin', `<input name="rows[0].pin" ${off} />`)}`)}`;
+
+const secretBlock = () => ({
+  _hidden: { fields: ['codes', 'flag', 'key', 'level', 'must', 'vault'], row: 'block-1!' },
+  title: 'One',
+  login: { _hidden: { fields: ['pass'] }, user: 'ada' },
+  rows: [
+    { _hidden: { fields: ['pin'], row: 'row-1!' }, name: 'a' },
+    { _hidden: { fields: ['pin'], row: 'row-2!' }, name: 'b' },
+    { name: 'c' },
+  ],
+});
+
+const note = (control) => {
+  const part = control.closest('[data-component]').querySelector(':scope > [data-stored-value]');
+  return part.hidden ? null : part.querySelector('p').textContent;
+};
+const removal = (control) => control.closest('[data-component]').querySelector('[data-stored-value-remove]');
+
+test('block editor says which secrets are stored and keeps them', () => {
+  const doc = openTemplate(secrets, [secretBlock(), { title: 'Two' }]);
+  assert.deepEqual(payload(doc), [secretBlock(), { title: 'Two' }]);
+  const names = ['key', 'must', 'level', 'flag', 'vault', 'login.pass', 'rows[0].pin', 'rows[1].pin'];
+  names.forEach((name) => assert.equal(note(field(doc, name)), 'Stored', name));
+  assert.equal(note(field(doc, 'rows[2].pin')), null);
+  assert.equal(note(doc.querySelector('[data-block-item] [data-formgen-array-name="codes"]')), 'Stored');
+  names.slice(0, 6).forEach((name) => assert.equal(note(field(doc, name, 1)), null, name));
+  assert.equal(doc.querySelectorAll('[data-block-item]')[1].querySelector('p').textContent, '');
+  assert.equal(field(doc, 'key').getAttribute('aria-describedby'), field(doc, 'key').closest('[data-component]').querySelector('p').id);
+
+  // The stored value counts as filled in, and nothing looks like a choice.
+  assert.ok(!field(doc, 'must').required && !field(doc, 'must').hasAttribute('data-validation-required') && field(doc, 'must', 1).required);
+  assert.equal(field(doc, 'level').value, '');
+
+  change(field(doc, 'title'), 'New');
+  assert.deepEqual(payload(doc)[0], { ...secretBlock(), title: 'New' });
+});
+
+test('block editor sends new secrets, and the wish to remove stored ones', () => {
+  const doc = openTemplate(secrets, [secretBlock()]);
+  const { _hidden } = secretBlock();
+  change(field(doc, 'key'), 'K');
+  change(field(doc, 'level'), 'low');
+  field(doc, 'flag').checked = true;
+  change(field(doc, 'vault'), '{"a":1}');
+  press(doc, 'add', 'codes');
+  change(field(doc, 'codes[0]'), 'C');
+  change(field(doc, 'login.pass'), 'P');
+  change(field(doc, 'rows[1].pin'), '2');
+  const [changed] = payload(doc);
+  assert.deepEqual([changed.key, changed.level, changed.flag, changed.vault, changed.codes, changed.login.pass], ['K', 'low', true, { a: 1 }, ['C'], 'P']);
+  assert.deepEqual(changed._hidden, { ..._hidden, removed: [] });
+  assert.deepEqual(changed.rows.map((row) => [row.pin, row._hidden?.row]), [[undefined, 'row-1!'], ['2', 'row-2!'], [undefined, undefined]]);
+
+  // Emptied again, the stored ones stay.
+  change(field(doc, 'key'), '');
+  change(field(doc, 'level'), '');
+  field(doc, 'flag').checked = false;
+  change(field(doc, 'vault'), '{}');
+  press(doc, 'remove', 'codes[0]');
+  change(field(doc, 'login.pass'), '');
+  change(field(doc, 'rows[1].pin'), '');
+  assert.deepEqual(payload(doc), [secretBlock()]);
+
+  removal(field(doc, 'key')).click();
+  removal(field(doc, 'login.pass')).click();
+  removal(field(doc, 'rows[0].pin')).click();
+  input(field(doc, 'key'));
+  const [removed] = payload(doc);
+  assert.deepEqual([removed._hidden.removed, removed.login._hidden.removed, removed.rows[0]._hidden], [['key'], ['pass'], { fields: ['pin'], row: 'row-1!', removed: ['pin'] }]);
+  assert.ok(!('key' in removed) && !('pass' in removed.login));
+  assert.equal(removal(field(doc, 'must')), null);
+
+  removal(field(doc, 'key')).click();
+  input(field(doc, 'key'));
+  assert.deepEqual(payload(doc)[0]._hidden, _hidden);
+});
+
+test('block editor keeps each secret with its own row and block', () => {
+  const doc = openTemplate(secrets, [secretBlock(), { title: 'Two' }]);
+  press(doc, 'remove', 'rows[0]');
+  press(doc, 'add', 'rows');
+  change(field(doc, 'rows[2].name'), 'new');
+  click(doc.querySelector('[data-block-move-down]'));
+  const [first, second] = payload(doc);
+  assert.deepEqual(first, { title: 'Two' });
+  assert.deepEqual(second.rows, [secretBlock().rows[1], { name: 'c' }, { name: 'new' }]);
+  assert.equal(second._hidden.row, 'block-1!');
+
+  // Another list cannot keep them. The block says there what to enter again.
+  const other = openTemplate(secrets, [secretBlock()], 2);
+  const [{ _hidden, login, rows }] = dragToOtherList(other);
+  assert.deepEqual([_hidden, login._hidden, rows[0]._hidden], [{ again: secretBlock()._hidden.fields }, { again: ['pass'] }, { again: ['pin'] }]);
+  const dropped = other.querySelectorAll('[data-block-list]')[1].querySelector('[data-block-field-name="key"]');
+  assert.equal(note(dropped), 'Enter again');
+  assert.equal(removal(dropped).closest('[data-stored-value-removal]').hidden, true);
+});
+
+test('a menu asks again for a secret that was not saved', () => {
+  const menu = '<select name="level" required><option value="low">Low</option><option value="high">High</option></select>';
+  const doc = openTemplate(secret('level', menu, false), [{ _hidden: { again: ['level'] } }, {}]);
+  // The browser stops the form until somebody chooses one.
+  assert.deepEqual([field(doc, 'level').value, field(doc, 'level').checkValidity(), field(doc, 'level', 1).value], ['', false, 'low']);
+  assert.ok(!('level' in payload(doc)[0]));
+});
+
+test('block editor asks again for secrets that were not saved', () => {
+  const block = { ...secretBlock(), _hidden: { ...secretBlock()._hidden, again: ['key'], removed: ['vault'] }, login: { _hidden: { again: ['pass'] } } };
+  const doc = openTemplate(secrets, [block]);
+  assert.deepEqual(payload(doc), [block]);
+  assert.deepEqual(['key', 'login.pass', 'vault'].map((name) => note(field(doc, name))), ['Enter again or keep', 'Enter again', 'Stored']);
+  assert.ok(removal(field(doc, 'vault')).checked && !removal(field(doc, 'key')).checked);
+  removal(field(doc, 'vault')).click();
+  input(field(doc, 'key'));
+  assert.deepEqual(payload(doc)[0]._hidden.removed, []);
+});
+
+test('block editor counts a stored secret as filled in', () => {
+  const doc = openTemplate(secrets, []);
+  const editor = doc.querySelector('[data-block-editor]');
+  registerBlockTemplate(editor, { type: 'safe', label: 'Safe', requiredFields: ['must', 'title'], html: secrets });
+  editor.querySelector('[data-block-output]').value = JSON.stringify([{ _type: 'safe', ...secretBlock() }, { _type: 'safe', title: 'Two' }]);
+  initBlockEditor(editor);
+  const problems = Array.from(doc.querySelectorAll('[data-block-item]'), (item) => item.querySelectorAll('[data-block-field-error]').length);
+  assert.deepEqual(problems, [0, 1]);
 });
 
 test('every block and every entry has ids of its own', () => {

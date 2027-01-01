@@ -122,6 +122,12 @@ type Config struct {
 	// legacy default-module behavior.
 	DisabledDefaultModules []DefaultModuleID `json:"disabled_default_modules,omitempty"`
 
+	// ShowSensitiveValues lets forms, detail pages and the data API of the admin
+	// show the stored values of sensitive fields, such as passwords and tokens. By
+	// default they stay on the server: forms say that a value is stored, and a save
+	// keeps it unless somebody enters a new one.
+	ShowSensitiveValues bool `json:"show_sensitive_values,omitempty"`
+
 	// ExternalAssets overrides the packaged third-party stylesheets and scripts
 	// the admin document loads. Empty fields use the pinned copies embedded in
 	// go-admin, so the default shell has no public-CDN dependency.

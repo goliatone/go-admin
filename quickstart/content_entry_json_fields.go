@@ -40,6 +40,8 @@ type contentEntrySave struct {
 	// Only an entry that exists has an ID and a stored record.
 	id     string
 	stored map[string]any
+	// finish takes out what only the form needs, right before the record is stored.
+	finish func(record map[string]any) map[string]any
 }
 
 // jsonFieldText is a JSON field with text that is neither an object nor a list.
@@ -50,14 +52,22 @@ type jsonFieldText struct {
 	text  string
 }
 
-// refuseBrokenJSON answers with the same form when a JSON field holds text that
-// cannot be stored as an object or a list. Nothing is saved then. The form keeps
-// what was typed and says which field is wrong.
+// refuseSave answers with the same form when a save would lose something: a JSON
+// field holds text that cannot be stored as an object or a list, or a row needs
+// what the form does not show, but somebody else has changed it. Nothing is saved
+// then. The form keeps what was typed and says what is wrong.
 //
-// Browsers check this before they send a form, but only with scripts.
-func (h *contentEntryHandlers) refuseBrokenJSON(c router.Context, save contentEntrySave) (bool, error) {
-	broken, err := h.checkJSONFields(c, save)
-	if err != nil || len(broken) == 0 {
+// Browsers check JSON before they send a form, but only with scripts.
+//
+// Any other save goes on with its record, which now has all that the form does not
+// show.
+func (h *contentEntryHandlers) refuseSave(c router.Context, save *contentEntrySave) (bool, error) {
+	broken, err := h.checkJSONFields(c, *save)
+	if err != nil {
+		return true, err
+	}
+	changed, err := h.completeSave(c, save)
+	if err != nil || len(broken)+len(changed) == 0 {
 		return err != nil, err
 	}
 	editorial, values, previewURL := save.panel.HasEditorialBinding(), map[string]any{"status": "draft"}, ""
@@ -75,7 +85,11 @@ func (h *contentEntryHandlers) refuseBrokenJSON(c router.Context, save contentEn
 		}
 	}
 	maps.Copy(values, save.record)
-	errorsByField, summary := describeBrokenJSON(jsonMessages{h.admin.Translator(), save.adminCtx.Locale}, broken)
+	messages := jsonMessages{h.admin.Translator(), save.adminCtx.Locale}
+	errorsByField, summary := describeBrokenJSON(messages, broken)
+	for _, row := range changed {
+		summary = append(summary, row+" – "+messages.changedRow())
+	}
 	form := h.withJSONMessages(save.adminCtx.Locale).withFormOptions(func(schema map[string]any, options *formgenrender.RenderOptions) {
 		for _, field := range broken {
 			field.openAsText(schema)
@@ -107,11 +121,7 @@ func (h *contentEntryHandlers) checkJSONFields(c router.Context, save contentEnt
 	if err != nil {
 		return nil, err
 	}
-	schema := contentTypeSchema(save.contentType, h.panelSchema(save.adminCtx, save.panel))
-	if h.admin != nil {
-		schema = deepCloneAnyMap(schema)
-		h.admin.ApplyMediaSchemaHints(schema)
-	}
+	schema := h.entrySchema(save.adminCtx, save.panel, save.contentType)
 	opts := admin.SchemaValidationOptions{Slug: save.panelName, UISchema: contentTypeUISchema(save.contentType)}
 	find := func(record map[string]any) []jsonFieldText {
 		var found []jsonFieldText

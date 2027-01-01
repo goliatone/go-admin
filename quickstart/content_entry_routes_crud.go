@@ -71,11 +71,13 @@ func (h *contentEntryHandlers) createForPanelWithCanonicalTarget(c router.Contex
 	if panel.HasEditorialBinding() && !panel.AllowEditorialWrite(c) {
 		return admin.ErrForbidden
 	}
-	if refused, refuseErr := h.refuseBrokenJSON(c, contentEntrySave{
+	save := &contentEntrySave{
 		panel: panel, panelName: panelName, contentType: contentType, adminCtx: adminCtx, schema: schema, record: record,
-	}); refused {
+	}
+	if refused, refuseErr := h.refuseSave(c, save); refused {
 		return refuseErr
 	}
+	record = save.finish(save.record)
 	if panel.HasEditorialBinding() {
 		record = editorialPayload(record, schema)
 	} else if status := strings.TrimSpace(anyToString(record["status"])); status == "" {
@@ -133,12 +135,11 @@ func (h *contentEntryHandlers) editForPanel(c router.Context, panelSlug string) 
 			return nil
 		}
 	}
-	values := contentEntryValues(record)
 	previewURL := ""
 	if !panel.HasEditorialBinding() {
 		previewURL = h.previewActionURLForRecord(c, panelName, id, record, contentType)
 	}
-	return h.withJSONMessages(adminCtx.Locale).renderForm(c, panelName, panel, contentType, adminCtx, values, record, true, previewURL)
+	return h.withJSONMessages(adminCtx.Locale).renderForm(c, panelName, panel, contentType, adminCtx, nil, record, true, previewURL)
 }
 
 func (h *contentEntryHandlers) Preview(c router.Context) error {
@@ -218,15 +219,17 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 	if handled, actionErr := runEditorialAction(c, panel, adminCtx, routes, id, record); handled {
 		return actionErr
 	}
-	if refused, refuseErr := h.refuseBrokenJSON(c, contentEntrySave{
+	save := &contentEntrySave{
 		panel: panel, panelName: panelName, contentType: contentType, adminCtx: adminCtx, schema: schema, id: id, stored: existingRecord, record: record,
-	}); refused {
+	}
+	if refused, refuseErr := h.refuseSave(c, save); refused {
 		return refuseErr
 	}
-	record, err = h.applyFormUpdateIntent(c, contentType, schema, existingRecord, record)
+	record, err = h.applyFormUpdateIntent(c, contentType, schema, existingRecord, save.record)
 	if err != nil {
 		return err
 	}
+	record = save.finish(record)
 	if panel.HasEditorialBinding() {
 		reload := appendQueryParam(routes.edit(id), "locale", adminCtx.Locale)
 		result, updateErr := panel.Update(adminCtx, id, editorialPayload(record, schema))

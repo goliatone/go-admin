@@ -72,10 +72,7 @@ func attributesForTest(t *testing.T, form, name string) []map[string]string {
 	}
 	found := []map[string]string{}
 	for node := range root.Descendants() {
-		attributes := map[string]string{}
-		for _, attribute := range node.Attr {
-			attributes[attribute.Key] = attribute.Val
-		}
+		attributes := nodeAttributesForTest(node)
 		if _, ok := attributes[name]; ok {
 			found = append(found, attributes)
 		}

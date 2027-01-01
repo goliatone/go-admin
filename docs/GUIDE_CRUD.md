@@ -413,6 +413,9 @@ Detail responses include:
 - `form`: form schema payload when available.
 - `siblings`: translation sibling context for content panels.
 
+Stored values of sensitive fields are left out of these answers by default. See
+[Sensitive Values](#sensitive-values) for how to read and to change them.
+
 Row and detail action availability is server-authored:
 
 - list row: `record._action_state`
@@ -919,7 +922,8 @@ Important parsing behavior:
   field type is `array`.
 - Single submitted values for array fields are parsed as array values.
 - Missing boolean fields are set to `false`, which keeps unchecked checkboxes
-  from disappearing.
+  from disappearing. In a stored entry, a boolean without a value stays without
+  one until somebody ticks its box.
 - Nested field paths are supported by the form parser and are written back into
   nested maps.
 - Invalid form payloads return a validation-style `INVALID_FORM` error.
@@ -953,9 +957,10 @@ submissions should retain existing rows.
 
 Canonical new/edit pages do not save a form when one of its JSON fields holds
 broken JSON, such as a missing closing bracket. The server answers with status
-422 and the same form. It keeps everything that was typed, shows a message at
-the field, and names the field at the top: "Display settings – Not saved: this
-isn't valid JSON. Look at line 4."
+422 and the same form. It keeps everything that was typed except new
+[sensitive values](#sensitive-values), shows a message at the field, and names
+the field at the top: "Display settings – Not saved: this isn't valid JSON. Look
+at line 4."
 
 - JSON fields are objects that the form shows as text or in the JSON editor, and
   lists in the JSON editor. Those inside objects, rows, and blocks count too.
@@ -967,8 +972,8 @@ isn't valid JSON. Look at line 4."
 - Editorial actions such as Publish do not store the form, so they still work.
 - JSON requests are not checked here. Validate them in the repository.
 
-With a go-formgen release after v0.35.1, the browser already refuses such a form
-and explains the mistake at the field. With v0.35.1, only the server does.
+The JSON editor of go-formgen already refuses such a form in the browser and
+explains the mistake at the field. Its first releases leave that to the server.
 Blocks from the block library are checked in the browser alone, because the
 schema of the panel does not describe them.
 
@@ -983,6 +988,121 @@ labels of the form. The server uses the keys
 keys of the browser. Pages outside the canonical new/edit routes, such as roles
 and preferences, show the browser's messages in English unless an element around
 the form has the attribute `data-json-editor-messages`.
+
+### What A Save Leaves Alone
+
+A save on a canonical edit page changes only what somebody has changed there:
+
+- Objects, rows, and blocks keep the keys that their schema does not describe,
+  such as an `id`. Removing a row or a block removes its keys too, and so does
+  deleting a key in an object that the form shows as JSON. Where the schema has
+  `additionalProperties: false`, a save drops such keys, because go-cms would
+  refuse the entry. Definitions that list their `fields` forbid them as well.
+- A field without a value stays without one until somebody fills it in. Required
+  fields, fields with a `default`, and the fields of a new entry or a new row
+  store an empty value, such as `""`, `{}`, or `false`.
+- Text keeps its blank lines, its spaces, and its kind of line breaks.
+- Dates and times show their own clock time, and keep their time zone and their
+  seconds.
+- Menus open with the stored number. They also offer a stored choice that is no
+  option any more, and an optional menu without a value opens empty.
+
+Somebody else may change or remove a row while a form is open. If the form did
+not show everything that the row stores, the save is refused with status 422 and
+a message that names the row. Nobody gets the values of another row. Saving again
+stores the row without the values that the form did not show.
+
+Forms that a host draws itself show every value that it passes. To get the same
+behavior, call `Admin.PrepareEntryForm` before `RenderForm`, and
+`Admin.CompleteEntryForm` before the record is stored.
+
+### Sensitive Values
+
+Stored values of sensitive fields stay on the server by default. Forms, detail
+pages, and the JSON routes of a panel say that there is a value, but not which
+one.
+
+A field is sensitive if its schema, or the UI schema of its content type, has one
+of these:
+
+- `format: password`, or `password` as the widget or the input type.
+- `sensitive` or `secret` in `x-formgen`, or `secret` in `x-admin`. A single key
+  such as `x-formgen.sensitive` or `x-formgen-sensitive` works too.
+- The type `password` of a panel field.
+
+Everything inside a sensitive object or list is sensitive too. It is enough if one
+definition of the field says so: the schema of the form, the content type of the
+entry, or the panel, and for a block its block definition. With content channels,
+the definition in the default channel always counts as well. If the CMS does not
+know the content type of an entry, every key that nothing describes is hidden. A
+block of an unknown type is hidden where other blocks have sensitive fields.
+
+In a form:
+
+- The field opens empty and says that a value is stored. Left empty, it keeps the
+  value. A new value replaces it.
+- "Remove the stored value" removes it. Required fields do not offer this. In an
+  object that the form shows as JSON, `{}` empties it as well.
+- Browsers are asked not to fill in saved logins.
+- After a refused save, the form does not contain new sensitive values. It says
+  where to enter them again.
+
+Detail pages show "Stored, not shown" in place of the value, and the column of such
+a field stays empty in a list. The texts can be translated with the keys
+`formgen.storedValue.stored`, `locked`, `again`, `storedAgain`, `remove`, `hidden`,
+and `rowChanged`.
+
+The JSON routes answer like this:
+
+```json
+{
+  "name": "Shop",
+  "keys": [
+    {
+      "label": "Production",
+      "_hidden": { "fields": ["token"], "row": "b2Jz…-1-1!" }
+    }
+  ],
+  "_hidden": { "fields": ["password"] }
+}
+```
+
+- `_hidden.fields` names the fields with a stored value, and `_hidden.row` says
+  which stored row this is. The key `_hidden` is reserved and never stored.
+- A request that leaves out a sensitive key keeps its value. `null` or `""`
+  removes it, and any other value replaces it.
+- Send rows and blocks back together with their `_hidden` key. Without it, the
+  server looks for the stored row with the same `id`, or for one that looks the
+  same. If it finds none for a row that lacks a sensitive key while stored values
+  would be lost, it answers with status 409 and stores nothing.
+- A copy that is sent as a new entry has no sensitive values.
+
+`ShowSensitiveValues` shows the values again, in forms, on detail pages, and in
+the JSON routes:
+
+```go
+cfg := admin.Config{
+    ShowSensitiveValues: true,
+}
+```
+
+Sensitive objects that a form shows as JSON stay hidden there, as they always
+were. A save keeps the values with either setting.
+
+**Upgrading:** earlier releases showed these values, and their forms emptied
+sensitive objects with every save. An upgrade hides the values without a change in
+the host. Scripts that read them from the JSON routes need the setting.
+
+This does not replace permissions. These places still contain stored values:
+
+- Whatever commands, subresources, and routes of your own answer.
+- Exports, search results, previews, version comparison, and the translation
+  tools.
+- Keys that no definition describes. Before you take a sensitive field out of a
+  definition, remove its stored values.
+
+Filters, sorting, and search still use them, so their results can tell something
+about a value.
 
 For the full rendering, overlay, component, and template customization flow, see
 `docs/GUIDE_FORMGEN.md`.

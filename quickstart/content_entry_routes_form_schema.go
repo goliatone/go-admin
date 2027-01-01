@@ -28,11 +28,13 @@ type editorialTextarea struct{ Name, Label, Value string }
 
 // Keep authored text out of the form renderer's HTML indentation pass.
 // Formatting the contents of a textarea changes the submitted Markdown.
-func editorialTextareas(properties, values map[string]any) []editorialTextarea {
+//
+// Sensitive text stays with the renderer, which says that a value is stored.
+func editorialTextareas(properties, values map[string]any, sensitive []string) []editorialTextarea {
 	var fields []editorialTextarea
 	for name, raw := range properties {
 		prop, ok := raw.(map[string]any)
-		if !ok || prop["type"] != "string" || prop["x-formgen:widget"] != "textarea" || prop["readOnly"] == true || prop["writeOnly"] == true {
+		if !ok || prop["type"] != "string" || prop["x-formgen:widget"] != "textarea" || prop["readOnly"] == true || prop["writeOnly"] == true || slices.Contains(sensitive, name) {
 			continue
 		}
 		label, ok := prop["title"].(string)
@@ -65,20 +67,23 @@ func (h *contentEntryHandlers) renderForm(
 	if h.formRenderer == nil {
 		return errors.New("form renderer is not configured")
 	}
+	schema, uiSchema := h.entrySchema(adminCtx, panel, contentType), contentTypeUISchema(contentType)
+	if schema == nil {
+		return admin.ErrNotFound
+	}
+	requestCtx := admin.WithContentChannel(c.Context(), adminCtx.Channel)
+	requestCtx, values, err := h.entryFormValues(requestCtx, panel, schema, uiSchema, contentEntryValues(resourceItem), values, adminCtx.Locale)
+	if err != nil {
+		return err
+	}
+	if resourceItem, err = h.withoutSensitiveValues(requestCtx, panel, schema, uiSchema, resourceItem); err != nil {
+		return err
+	}
 	resourceItem = contentEntryAttachTranslationFamilyLink(resourceItem, h.adminURLs(), h.translationUX && contentEntryPanelSupportsTranslationUX(panel), adminCtx.Channel)
 	baseSlug := contentTypeSlug(contentType, panelName)
 	routes := newContentEntryRoutes(h.cfg.BasePath, baseSlug, adminCtx.Channel)
 	resourceItem = contentEntryAttachTranslationLocaleLinks(resourceItem, routes, isEdit, h.translationUX && contentEntryPanelSupportsTranslationUX(panel))
 	formAction := routes.formAction(c, panel, adminCtx, resourceItem, isEdit)
-	schema := contentTypeSchema(contentType, h.panelSchema(adminCtx, panel))
-	if schema == nil {
-		return admin.ErrNotFound
-	}
-	if h.admin != nil {
-		schema = deepCloneAnyMap(schema)
-		h.admin.ApplyMediaSchemaHints(schema)
-	}
-	uiSchema := contentTypeUISchema(contentType)
 	opts := admin.SchemaValidationOptions{
 		Slug:     formAction,
 		UISchema: uiSchema,
@@ -93,13 +98,16 @@ func (h *contentEntryHandlers) renderForm(
 		if isEdit {
 			delete(properties, "slug")
 		}
-		textareas = editorialTextareas(properties, values)
+		sensitive, hideErr := h.sensitiveFields(requestCtx, panel, schema, uiSchema)
+		if hideErr != nil {
+			return hideErr
+		}
+		textareas = editorialTextareas(properties, values, sensitive)
 		renderOpts.RenderMode = formgenrender.RenderModeFields
 		previewURL = ""
 		c.SetHeader("Cache-Control", "private, no-store")
 		c.SetHeader("X-Robots-Tag", "noindex")
 	}
-	requestCtx := c.Context()
 	if h.admin != nil {
 		requestCtx = admin.WithThemeSelectionFromRequest(requestCtx, c)
 		renderOpts.Theme = h.admin.FormTheme(requestCtx)
@@ -236,6 +244,7 @@ func (h *contentEntryHandlers) parseFormPayload(c router.Context, schema map[str
 		return nil, err
 	}
 	applyMissingBoolFields(record, boolPaths)
+	decodeChoices(record)
 	return record, nil
 }
 
@@ -1216,6 +1225,9 @@ func schemaFromPanelFields(fields []admin.Field) map[string]any {
 		}
 		if fieldSchema["type"] == "array" {
 			fieldSchema["items"] = map[string]any{"type": "string"}
+		}
+		if strings.EqualFold(strings.TrimSpace(field.Type), "password") {
+			fieldSchema["format"] = "password"
 		}
 		properties[name] = fieldSchema
 		if field.Required {

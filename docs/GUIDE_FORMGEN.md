@@ -95,6 +95,7 @@ The current `FormFields(...)` conversion maps:
 - `Field.Hidden` -\> `x-hidden`.
 - `Field.Options` -\> `x-options`.
 - `textarea` -\> `x-formgen:widget=textarea`.
+- `password` -\> `format: password`. See [Sensitive Values](GUIDE_CRUD.md#sensitive-values).
 - `media`, `media-picker`, `media-gallery` -\> `media-picker`.
 - `block`, `blocks` -\> `block`.
 - `block-library-picker`, `block-library` -\> `block-library-picker`.
@@ -115,6 +116,8 @@ Fields that hold an object open with the stored object:
 - `json`, `object`, and schema objects without `properties` -\> the JSON editor. This includes such objects as entries of a list.
 - Schema objects with `properties` -\> one field per property.
 - Text fields, such as `jsonschema`, show a stored object or list as JSON text.
+
+Sensitive fields open empty and say that a value is stored. A save keeps it, and everything else that the form does not show. See [What A Save Leaves Alone](GUIDE_CRUD.md#what-a-save-leaves-alone) and [Sensitive Values](GUIDE_CRUD.md#sensitive-values).
 
 Forms label each field with its `title`. An explicit `x-formgen.label` or a label from the UI schema takes precedence. Without any of them, go-formgen builds the label from the name of the field.
 
@@ -506,7 +509,7 @@ Request handling:
 - Repeated form keys become arrays.
 - A submitted `name[]` key maps to `name` only when the schema says the field is an array.
 - Single submitted values for array fields are parsed as arrays.
-- Missing boolean fields are set to `false`.
+- Missing boolean fields are set to `false`. In a stored entry, a boolean without a value stays without one until somebody ticks its box.
 - Nested field paths are written into nested maps.
 - A text field that already stores an object or a list stores submitted JSON as an object or a list again. Any other text stays text.
 - Invalid browser form payloads return an `INVALID_FORM` validation error.
@@ -593,6 +596,7 @@ Form metadata is not a security boundary.
 - `readOnly`, `read_only`, and `x-hidden` are UI hints.
 - The repository, service, hooks, and command handlers remain responsible for required domain fields, ownership, workflow state, uniqueness, and server-managed values.
 - Do not trust a browser to omit hidden or read-only fields.
+- Stored values of sensitive fields stay on the server by default. Mark passwords, tokens, and similar fields as described in [Sensitive Values](GUIDE_CRUD.md#sensitive-values). `RenderForm(...)` itself shows every value that it gets.
 - Validate schema changes before activating dynamic content types.
 - Keep action and workflow authorization server-side even when forms hide fields or buttons.
 

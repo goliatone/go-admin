@@ -544,23 +544,82 @@ func submittedByForm(t *testing.T, form string) url.Values {
 	}
 	values := url.Values{}
 	for node := range root.Descendants() {
-		attributes := map[string]string{}
-		for _, attribute := range node.Attr {
-			attributes[attribute.Key] = attribute.Val
-		}
-		if _, disabled := attributes["disabled"]; disabled || attributes["name"] == "" {
+		attributes := attributesOf(node)
+		name := attributes["name"]
+		if _, disabled := attributes["disabled"]; disabled || name == "" || insideTemplate(node) {
 			continue
 		}
 		switch node.Data {
 		case "input":
-			values.Add(attributes["name"], attributes["value"])
-		case "textarea":
-			text := ""
-			if node.FirstChild != nil {
-				text = node.FirstChild.Data
+			_, checked := attributes["checked"]
+			switch value, hasValue := attributes["value"]; attributes["type"] {
+			case "checkbox", "radio":
+				if checked && !hasValue {
+					value = "on"
+				}
+				if checked {
+					values.Add(name, value)
+				}
+			case "hidden":
+				values.Add(name, value)
+			default:
+				values.Add(name, strings.NewReplacer("\r", "", "\n", "").Replace(value))
 			}
-			values.Add(attributes["name"], text)
+		case "textarea":
+			text := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(textOf(node))
+			values.Add(name, strings.ReplaceAll(text, "\n", "\r\n"))
+		case "select":
+			for _, choice := range chosenOptions(node) {
+				values.Add(name, choice)
+			}
 		}
 	}
 	return values
+}
+
+// insideTemplate reports whether a control is only there for scripts to copy.
+func insideTemplate(node *html.Node) bool {
+	for ancestor := range node.Ancestors() {
+		if ancestor.Data == "template" {
+			return true
+		}
+	}
+	return false
+}
+
+// chosenOptions returns what a browser sends for a menu. Without a choice, a menu
+// for a single one shows its first option.
+func chosenOptions(menu *html.Node) []string {
+	var options, chosen []string
+	for option := range menu.Descendants() {
+		if option.Data == "option" {
+			attributes := attributesOf(option)
+			options = append(options, attributes["value"])
+			if _, selected := attributes["selected"]; selected {
+				chosen = append(chosen, attributes["value"])
+			}
+		}
+	}
+	if _, multiple := attributesOf(menu)["multiple"]; chosen == nil && !multiple && len(options) > 0 {
+		return options[:1]
+	}
+	return chosen
+}
+
+func attributesOf(node *html.Node) map[string]string {
+	attributes := map[string]string{}
+	for _, attribute := range node.Attr {
+		attributes[attribute.Key] = attribute.Val
+	}
+	return attributes
+}
+
+func textOf(node *html.Node) string {
+	var text strings.Builder
+	for child := range node.Descendants() {
+		if child.Type == html.TextNode {
+			text.WriteString(child.Data)
+		}
+	}
+	return text.String()
 }

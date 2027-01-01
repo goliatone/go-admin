@@ -73,9 +73,12 @@ func plainSpaces(values url.Values) url.Values {
 	return values
 }
 
-func newJSONForms(t *testing.T, deps admin.Dependencies, configure func(*admin.PanelBuilder)) jsonForms {
+func newJSONForms(t *testing.T, deps admin.Dependencies, configure func(*admin.PanelBuilder), options ...func(*admin.Config)) jsonForms {
 	t.Helper()
 	cfg := admin.Config{BasePath: "/admin", DefaultLocale: "en", AuthConfig: &admin.AuthConfig{AllowUnauthenticatedRoutes: true}}
+	for _, option := range options {
+		option(&cfg)
+	}
 	adm, err := admin.New(cfg, deps)
 	if err != nil {
 		t.Fatalf("new admin: %v", err)
@@ -112,7 +115,7 @@ func (f jsonForms) send(t *testing.T, action func(router.Context, string) error,
 	ctx.On("Redirect", mock.Anything).Run(func(mock.Arguments) { answer.saved = true }).Return(nil).Maybe()
 	ctx.On("Render", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		answer.view = requireTestValue[router.ViewContext](t, args.Get(1), "view")
-		answer.form = requireTestValue[string](t, answer.view["form_html"], "form")
+		answer.form = anyToString(answer.view["form_html"])
 	}).Return(nil).Maybe()
 	answer.err = action(ctx, "pages")
 	answer.status, answer.body = ctx.StatusCodeM, ctx.ResponseBodyM

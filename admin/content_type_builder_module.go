@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1236,6 +1237,7 @@ func NewFormgenSchemaValidatorWithAPIBase(basePath, apiBase string) (*FormgenSch
 	componentRegistry.MustRegister("block", BlockEditorDescriptor(basePath))
 	componentRegistry.MustRegister("block-library-picker", BlockLibraryPickerDescriptorWithAPIBase(basePath, apiBase))
 	componentRegistry.MustRegister("permission-matrix", PermissionMatrixDescriptor(basePath))
+	prepareFormgenControls(componentRegistry)
 
 	registry := formgenrender.NewRegistry()
 	renderer, err := formgenvanilla.New(
@@ -1447,7 +1449,7 @@ func stripUnsupportedSchemaKeywords(schema map[string]any) map[string]any {
 }
 
 func prepareSchemaForFormgen(schema map[string]any) map[string]any {
-	return normalizeFormgenSchemaCompatibility(stripUnsupportedSchemaKeywords(schema))
+	return stripUnsupportedSchemaKeywords(normalizeFormgenSchemaCompatibility(schema))
 }
 
 func normalizeFormgenSchemaCompatibility(schema map[string]any) map[string]any {
@@ -1461,16 +1463,17 @@ func normalizeFormgenSchemaCompatibility(schema map[string]any) map[string]any {
 }
 
 // completeFormgenFields adds what go-formgen needs from every field of a form,
-// nested ones included: its label, and what a list contains.
+// nested ones included: its label, what a list contains, and whether a text has
+// several lines. It also notes which objects may have no other keys.
 func completeFormgenFields(value any) {
 	switch schema := value.(type) {
 	case []any:
 		for _, branch := range schema {
 			// Only the title of a block is a label. The hints of any other branch
 			// would replace those of its field.
-			block := primitives.MapFromAnyEmpty(branch)
-			if primitives.MapFromAnyEmpty(block["properties"])["_type"] != nil {
+			if block := primitives.MapFromAnyEmpty(branch); isFormgenBlock(block) {
 				labelFormgenField(block)
+				closeFormgenObject(block)
 			}
 			completeFormgenFields(branch)
 		}
@@ -1480,6 +1483,7 @@ func completeFormgenFields(value any) {
 		}
 		for _, definition := range primitives.MapFromAnyEmpty(schema["$defs"]) {
 			completeFormgenList(primitives.MapFromAnyEmpty(definition))
+			closeFormgenObject(primitives.MapFromAnyEmpty(definition))
 			completeFormgenFields(definition)
 		}
 		fields := []any{schema["items"]}
@@ -1489,8 +1493,54 @@ func completeFormgenFields(value any) {
 		for _, field := range fields {
 			labelFormgenField(primitives.MapFromAnyEmpty(field))
 			completeFormgenList(primitives.MapFromAnyEmpty(field))
+			completeFormgenText(primitives.MapFromAnyEmpty(field))
+			closeFormgenObject(primitives.MapFromAnyEmpty(field))
 			completeFormgenFields(field)
 		}
+	}
+}
+
+func isFormgenBlock(schema map[string]any) bool {
+	return primitives.MapFromAnyEmpty(schema["properties"])["_type"] != nil
+}
+
+// closedObjectHint notes that an object may have no other keys than its fields.
+// go-formgen refuses the keyword for it, and prints no hint that it does not know.
+const closedObjectHint = "closedObject"
+
+func closeFormgenObject(object map[string]any) {
+	if object["$ref"] == nil && allowsNoOtherKeys(object) {
+		ensureExtensionObject(object, "x-formgen")[closedObjectHint] = true
+	}
+}
+
+// allowsNoOtherKeys looks into the branches of an object that can be null as well.
+func allowsNoOtherKeys(schema map[string]any) bool {
+	if schema["additionalProperties"] == false {
+		return true
+	}
+	for _, key := range []string{"anyOf", "oneOf"} {
+		branches, _ := schema[key].([]any) //nolint:errcheck // Anything else has no branches.
+		if slices.ContainsFunc(branches, func(branch any) bool {
+			object := primitives.MapFromAnyEmpty(branch)
+			return !isFormgenBlock(object) && allowsNoOtherKeys(object)
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// completeFormgenText opens a control with several lines, or for a secret, for a
+// text that asks for it as panel fields do. go-formgen does not read this spelling
+// of the hint, and its control with one line would remove the line breaks.
+func completeFormgenText(field map[string]any) {
+	widget := strings.ToLower(strings.TrimSpace(toString(field["x-formgen:widget"])))
+	if schemaFieldType(field) != "string" || field["$ref"] != nil || widget != components.NameTextarea && widget != "password" {
+		return
+	}
+	if hints := ensureExtensionObject(field, "x-formgen"); strings.TrimSpace(toString(hints["widget"])) == "" {
+		hints["widget"] = widget
 	}
 }
 
@@ -1877,13 +1927,22 @@ func parseSchemaPayload(body map[string]any) (map[string]any, map[string]any, Sc
 // formgenFieldTransformer returns a transformer that connects lists of blocks
 // with their editor and sets editorMode to "hybrid" on schemaless object fields
 // so the JSON editor renders with both the GUI key-value editor and the raw
-// textarea.
+// textarea. Every field also gets what its control has to know about stored
+// values that the form does not show.
 func formgenFieldTransformer() formgenorchestrator.TransformerFunc {
 	return func(ctx context.Context, form *formgenmodel.FormModel) error {
+		markPasswords(form.Fields)
+		stored, hides := ctx.Value(storedControlsContextKey{}).(storedControls)
 		if ctx.Value(blockTemplateContextKey{}) != nil {
 			form.Fields = blockRows(form.Fields)
+			if hides {
+				stored.attachTemplate(form.Fields)
+			}
 		} else {
 			openBlockLists(form.Fields)
+			if hides {
+				stored.attach(form.Fields)
+			}
 		}
 		setHybridMode(form.Fields)
 		return nil

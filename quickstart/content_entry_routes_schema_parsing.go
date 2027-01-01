@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/goliatone/go-admin/admin"
+	"github.com/goliatone/go-formgen/pkg/submission"
 	router "github.com/goliatone/go-router"
 )
 
@@ -204,6 +205,27 @@ func parseJSONValue(raw string) (any, bool) {
 		return nil, false
 	}
 	return decoded, true
+}
+
+// decodeChoices turns what menus submit into the values that they offer.
+// go-formgen encodes all of them but texts, so that the number 1 and the text "1"
+// stay apart.
+func decodeChoices(value any) any {
+	switch typed := value.(type) {
+	case string:
+		if choice, ok := submission.DecodeEnumValue(typed); ok {
+			return choice
+		}
+	case map[string]any:
+		for name := range typed {
+			typed[name] = decodeChoices(typed[name])
+		}
+	case []any:
+		for i := range typed {
+			typed[i] = decodeChoices(typed[i])
+		}
+	}
+	return value
 }
 
 // keepStoredJSON stores an object or a list again where a field for text, such as

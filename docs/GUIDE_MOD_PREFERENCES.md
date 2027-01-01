@@ -106,8 +106,8 @@ message at the field says what is wrong.
 `WithJSONEditorStrict(true)` makes the browser also refuse a list or a single value, because `raw_ui` must be a JSON
 object. Without it, only the server refuses them, with the general error page.
 
-With go-formgen v0.35.1, the editor does not check its text yet. Broken JSON then only stays in the browser in strict
-mode. The server validates `raw_ui` in every case.
+The editor of the first go-formgen releases does not check its text. Broken JSON then only stays in the browser in
+strict mode. The server validates `raw_ui` in every case.
 
 ## Project-specific fields (per-project form extensions)
 

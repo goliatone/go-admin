@@ -454,19 +454,19 @@
     },
     {
       "file": "src/formgen/block_editor.ts",
-      "line": 1111,
+      "line": 1205,
       "column": 8,
       "rule": "complexity"
     },
     {
       "file": "src/formgen/block_editor.ts",
-      "line": 1763,
+      "line": 1857,
       "column": 44,
       "rule": "complexity"
     },
     {
       "file": "src/formgen/block_editor.ts",
-      "line": 886,
+      "line": 980,
       "column": 10,
       "rule": "@typescript-eslint/no-unused-vars"
     },

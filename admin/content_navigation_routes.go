@@ -57,6 +57,10 @@ func (a *Admin) handleContentNavigationOverride(c router.Context) error {
 	}
 	updated = applyContentEntryNavigationReadContract(updated, preflight.policy)
 	a.recordContentNavigationOverrideActivity(adminCtx, req, panelName, preflight, updated)
+	updated, err = a.panelEntries(adminCtx, panel).hide(updated)
+	if err != nil {
+		return writeError(c, err)
+	}
 	return writeJSON(c, contentNavigationOverrideResponse(req.id, req.typeKey, panelName, updated))
 }
 

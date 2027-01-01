@@ -286,6 +286,9 @@ func (h *contentEntryHandlers) detailForPanelWithID(c router.Context, panelSlug 
 	if err != nil {
 		return contentEntryRouteError(panelName, "load detail record", id, err)
 	}
+	if record, err = h.redactedRecord(adminCtx, panel, contentType, record); err != nil {
+		return err
+	}
 	routes := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
 	baseSlug := contentTypeSlug(contentType, panelName)
 	if record != nil {

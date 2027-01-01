@@ -265,6 +265,12 @@ func (v *FormgenSchemaValidator) renderBlockTemplate(ctx context.Context, schema
 // blockLibraryRenderFunc builds a renderChild closure that uses the
 // FormgenSchemaValidator to render block definition schemas as HTML.
 func blockLibraryRenderFunc(ctx context.Context, validator *FormgenSchemaValidator, admins ...*Admin) func(any) (string, error) {
+	if len(admins) > 0 && admins[0] != nil {
+		ctx = context.WithValue(ctx, storedControlsContextKey{}, storedControls{
+			fields: entryFields{show: admins[0].config.ShowSensitiveValues},
+			texts:  newStoredValueTexts(admins[0].Translator(), LocaleFromContext(ctx)),
+		})
+	}
 	return func(input any) (string, error) {
 		ri, ok := input.(blockLibraryRenderInput)
 		if !ok {

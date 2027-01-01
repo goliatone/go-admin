@@ -165,8 +165,10 @@ Content type schemas are used to generate forms and to validate payloads at writ
 when backed by go-cms.
 
 Content-entry updates use full-replacement semantics for submitted fields by
-default. Nested object arrays are especially sensitive: omitted or blank browser
-controls can look like intentional deletion. Enable nested-array update intent
+default. Forms first put back what they do not show, see
+[What A Save Leaves Alone](GUIDE_CRUD.md#what-a-save-leaves-alone). Nested object
+arrays need special care: omitted or blank browser controls can look like
+intentional deletion. Enable nested-array update intent
 only for content types and array paths that need patch/preserve behavior. The
 contract requires array markers (`<path>__present`, `<path>__complete`,
 `<path>__clear`) and row markers (`_present`, `_row_state`, `_row_key`,

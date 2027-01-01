@@ -125,8 +125,10 @@ func formgenWholeValue(field formgenmodel.Field, stored any) any {
 	return formgenJSONValue(stored)
 }
 
+// formgenSensitive reports whether a field or anything inside it is a secret.
 func formgenSensitive(field formgenmodel.Field) bool {
-	return field.Sensitive || slices.ContainsFunc(field.Nested, formgenSensitive) || field.Items != nil && formgenSensitive(*field.Items)
+	return field.Sensitive || slices.ContainsFunc(field.Nested, formgenSensitive) ||
+		slices.ContainsFunc(field.OneOf, formgenSensitive) || field.Items != nil && formgenSensitive(*field.Items)
 }
 
 // formgenListValue prepares each entry of a list for the fields of an entry. A
