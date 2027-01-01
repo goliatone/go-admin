@@ -25,7 +25,7 @@ func TestContentTypeSchemaFallsBackToPanelFields(t *testing.T) {
 		t.Fatalf("build panel: %v", err)
 	}
 
-	schema := contentTypeSchema(nil, panel)
+	schema := contentTypeSchema(nil, panel.Schema())
 	if schema == nil {
 		t.Fatalf("expected synthesized schema")
 	}
@@ -69,7 +69,7 @@ func TestContentTypeSchemaReturnsNilForEmptyPanelFormSchema(t *testing.T) {
 		t.Fatalf("build panel: %v", err)
 	}
 
-	if schema := contentTypeSchema(nil, panel); schema != nil {
+	if schema := contentTypeSchema(nil, panel.Schema()); schema != nil {
 		t.Fatalf("expected nil schema for panel without form fields, got %#v", schema)
 	}
 }
@@ -82,7 +82,7 @@ func TestContentTypeSchemaAddsDefaultSchemaDialect(t *testing.T) {
 				"title": map[string]any{"type": "string", "readOnly": true, "read_only": true},
 			},
 		},
-	}, nil)
+	}, admin.Schema{})
 	if schema == nil {
 		t.Fatalf("expected schema")
 	}
@@ -130,8 +130,8 @@ func TestContentTypeSchemaLeavesStoredSchemasUnchangedInParallel(t *testing.T) {
 	for range 8 {
 		requests.Go(func() {
 			for range 100 {
-				contentTypeSchema(contentType, nil)
-				contentTypeSchema(nil, panel)
+				contentTypeSchema(contentType, admin.Schema{})
+				contentTypeSchema(nil, panel.Schema())
 			}
 		})
 	}
@@ -149,8 +149,8 @@ func TestContentTypeSchemaLeavesStoredSchemasUnchangedInParallel(t *testing.T) {
 		},
 	}
 	for source, got := range map[string]map[string]any{
-		"content type": contentTypeSchema(contentType, nil),
-		"panel":        contentTypeSchema(nil, panel),
+		"content type": contentTypeSchema(contentType, admin.Schema{}),
+		"panel":        contentTypeSchema(nil, panel.Schema()),
 	} {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("unexpected normalized %s schema: %#v", source, got)

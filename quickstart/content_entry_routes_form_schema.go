@@ -69,7 +69,7 @@ func (h *contentEntryHandlers) renderForm(
 	routes := newContentEntryRoutes(h.cfg.BasePath, baseSlug, adminCtx.Channel)
 	resourceItem = contentEntryAttachTranslationLocaleLinks(resourceItem, routes, isEdit, h.translationUX && contentEntryPanelSupportsTranslationUX(panel))
 	formAction := routes.formAction(c, panel, adminCtx, resourceItem, isEdit)
-	schema := contentTypeSchema(contentType, panel)
+	schema := contentTypeSchema(contentType, h.panelSchema(adminCtx, panel))
 	if schema == nil {
 		return admin.ErrNotFound
 	}
@@ -424,19 +424,15 @@ func parseMultipartFormValues(c router.Context) (url.Values, error) {
 	return values, nil
 }
 
-func contentEntryColumns(panel *admin.Panel, contentType *admin.CMSContentType, filters []map[string]any, defaultRenderers map[string]string) []map[string]any {
-	fields := []admin.Field{}
+func contentEntryColumns(schema admin.Schema, contentType *admin.CMSContentType, filters []map[string]any, defaultRenderers map[string]string) []map[string]any {
+	fields := schema.ListFields
 	filterable := map[string]struct{}{}
-	if panel != nil {
-		schema := panel.Schema()
-		fields = schema.ListFields
-		for _, filter := range schema.Filters {
-			name := strings.TrimSpace(filter.Name)
-			if name == "" {
-				continue
-			}
-			filterable[name] = struct{}{}
+	for _, filter := range schema.Filters {
+		name := strings.TrimSpace(filter.Name)
+		if name == "" {
+			continue
 		}
+		filterable[name] = struct{}{}
 	}
 	for _, filter := range filters {
 		name := strings.TrimSpace(anyToString(filter["name"]))
@@ -689,11 +685,7 @@ func contentEntryStringList(raw any) []string {
 	return nil
 }
 
-func contentEntryFilters(panel *admin.Panel) []map[string]any {
-	if panel == nil {
-		return []map[string]any{}
-	}
-	schema := panel.Schema()
+func contentEntryFilters(schema admin.Schema) []map[string]any {
 	optionsByField := map[string][]map[string]any{}
 	formFieldByName := map[string]admin.Field{}
 	for _, field := range schema.FormFields {
@@ -818,15 +810,10 @@ func normalizeContentEntryFilterType(raw string) string {
 	return admin.NormalizeFilterType(raw)
 }
 
-func detailFieldsForRecord(panel *admin.Panel, contentType *admin.CMSContentType, record map[string]any) []map[string]any {
-	fields := []admin.Field{}
-	if panel != nil {
-		schema := panel.Schema()
-		if len(schema.DetailFields) > 0 {
-			fields = schema.DetailFields
-		} else if len(schema.ListFields) > 0 {
-			fields = schema.ListFields
-		}
+func detailFieldsForRecord(schema admin.Schema, contentType *admin.CMSContentType, record map[string]any) []map[string]any {
+	fields := schema.DetailFields
+	if len(fields) == 0 {
+		fields = schema.ListFields
 	}
 	out := []map[string]any{}
 	if len(fields) > 0 {
@@ -1021,30 +1008,43 @@ func contentEntryObjectValueByPath(value map[string]any, key string) (any, bool)
 	return nil, false
 }
 
-func contentTypeSchema(contentType *admin.CMSContentType, panel *admin.Panel) map[string]any {
+type localizedPanelSchemas interface {
+	LocalizedPanelSchema(admin.AdminContext, *admin.Panel) admin.Schema
+}
+
+// panelSchema describes a panel with its labels in the language of the request.
+func (h *contentEntryHandlers) panelSchema(adminCtx admin.AdminContext, panel *admin.Panel) admin.Schema {
+	if panel == nil {
+		return admin.Schema{}
+	}
+	if schemas, ok := any(h.admin).(localizedPanelSchemas); ok {
+		return schemas.LocalizedPanelSchema(adminCtx, panel)
+	}
+	// Quickstart also builds against releases predating localized schemas.
+	return panel.Schema()
+}
+
+func contentTypeSchema(contentType *admin.CMSContentType, panelSchema admin.Schema) map[string]any {
 	if contentType != nil && len(contentType.Schema) > 0 {
 		schema := ensureContentEntryJSONSchema(deepCloneAnyMap(contentType.Schema))
 		if contentEntrySchemaHasRenderableFields(schema) {
 			return schema
 		}
 	}
-	if schema := contentTypeSchemaFromPanel(panel); len(schema) > 0 {
+	if schema := contentTypeSchemaFromPanel(panelSchema); len(schema) > 0 {
 		return schema
 	}
 	return nil
 }
 
-func contentTypeSchemaFromPanel(panel *admin.Panel) map[string]any {
-	if panel == nil {
-		return nil
-	}
-	if schema := panel.Schema().FormSchema; len(schema) > 0 {
+func contentTypeSchemaFromPanel(panelSchema admin.Schema) map[string]any {
+	if schema := panelSchema.FormSchema; len(schema) > 0 {
 		normalized := ensureContentEntryJSONSchema(deepCloneAnyMap(schema))
 		if contentEntrySchemaHasRenderableFields(normalized) {
 			return normalized
 		}
 	}
-	if schema := schemaFromPanelFields(panel.Schema().FormFields); len(schema) > 0 {
+	if schema := schemaFromPanelFields(panelSchema.FormFields); len(schema) > 0 {
 		normalized := ensureContentEntryJSONSchema(schema)
 		if contentEntrySchemaHasRenderableFields(normalized) {
 			return normalized

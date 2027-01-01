@@ -241,8 +241,8 @@ func TestRegisterContentEntryUIRoutesUsesResolvedAdminContentBasePath(t *testing
 func TestContentEntryColumnsMarksFilterableFields(t *testing.T) {
 	panel := mustBuildContentEntryTestPanel(t)
 
-	filters := contentEntryFilters(panel)
-	columns := contentEntryColumns(panel, nil, filters, nil)
+	filters := contentEntryFilters(panel.Schema())
+	columns := contentEntryColumns(panel.Schema(), nil, filters, nil)
 	if len(columns) != 3 {
 		t.Fatalf("expected 3 columns, got %d", len(columns))
 	}
@@ -301,7 +301,7 @@ func TestContentEntryColumnsWiresRenderersAndUISchemaHints(t *testing.T) {
 		},
 	}
 
-	columns := contentEntryColumns(panel, contentType, nil, nil)
+	columns := contentEntryColumns(panel.Schema(), contentType, nil, nil)
 	if len(columns) != 4 {
 		t.Fatalf("expected 4 columns, got %d", len(columns))
 	}
@@ -366,7 +366,7 @@ func TestDetailFieldsForRecordFormatsArraysAndObjects(t *testing.T) {
 		},
 	}
 
-	fields := detailFieldsForRecord(panel, contentType, record)
+	fields := detailFieldsForRecord(panel.Schema(), contentType, record)
 	if len(fields) != 4 {
 		t.Fatalf("expected 4 fields, got %d", len(fields))
 	}
@@ -414,7 +414,7 @@ func TestContentEntryColumnsAppliesConfiguredDefaultRenderers(t *testing.T) {
 		"block-library-picker": "blocks_chips",
 		"blocks":               "blocks_chips",
 	}
-	columns := contentEntryColumns(panel, contentType, nil, defaultRenderers)
+	columns := contentEntryColumns(panel.Schema(), contentType, nil, defaultRenderers)
 
 	byField := map[string]map[string]any{}
 	for _, column := range columns {
@@ -509,7 +509,7 @@ func TestWithContentEntryRecommendedDefaultsMerges(t *testing.T) {
 func TestContentEntryFiltersUsesSchemaAndFormFieldOptions(t *testing.T) {
 	panel := mustBuildContentEntryTestPanel(t)
 
-	filters := contentEntryFilters(panel)
+	filters := contentEntryFilters(panel.Schema())
 	if len(filters) != 2 {
 		t.Fatalf("expected 2 filters, got %d", len(filters))
 	}
@@ -568,7 +568,7 @@ func TestContentEntryFiltersFallsBackToColumns(t *testing.T) {
 		t.Fatalf("build panel: %v", err)
 	}
 
-	filters := contentEntryFilters(panel)
+	filters := contentEntryFilters(panel.Schema())
 	if len(filters) != 2 {
 		t.Fatalf("expected 2 fallback filters, got %d", len(filters))
 	}

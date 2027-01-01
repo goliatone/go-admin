@@ -3,6 +3,7 @@ package quickstart
 import (
 	"context"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	fggate "github.com/goliatone/go-featuregate/gate"
 	router "github.com/goliatone/go-router"
 	"github.com/stretchr/testify/mock"
+	"golang.org/x/net/html"
 )
 
 type contentEntryStaticFeatureGate map[string]bool
@@ -403,4 +405,133 @@ func TestContentEntryRoutesPersistAndReopenMediaPickerValues(t *testing.T) {
 	if reopenedGallery, ok := reopened["gallery"].([]any); !ok || len(reopenedGallery) != 1 || reopenedGallery[0] != "media-id-2" {
 		t.Fatalf("expected reopened gallery values to hydrate as array, got %#v", reopened["gallery"])
 	}
+}
+
+// Opening an entry and saving it untouched leaves its lists as they are.
+func TestContentEntryFormsKeepListsOfPanelFields(t *testing.T) {
+	cfg := admin.Config{
+		BasePath:      "/admin",
+		DefaultLocale: "en",
+		AuthConfig:    &admin.AuthConfig{AllowUnauthenticatedRoutes: true},
+	}
+	adm, err := admin.New(cfg, admin.Dependencies{
+		FeatureGate: contentEntryStaticFeatureGate{string(admin.FeatureMedia): true},
+	})
+	if err != nil {
+		t.Fatalf("new admin: %v", err)
+	}
+	if _, ok := any(adm).(localizedPanelSchemas); !ok {
+		t.Skip("root module predates lists in the forms of panel fields")
+	}
+	repo := admin.NewMemoryRepository()
+	if _, err = adm.RegisterPanel("albums", (&admin.PanelBuilder{}).WithRepository(repo).FormFields(
+		admin.Field{Name: "title", Label: "Title", Type: "text"},
+		admin.Field{Name: "pictures", Label: "Pictures", Type: "media-gallery"},
+		admin.Field{Name: "sections", Label: "Sections", Type: "block-library-picker"},
+		admin.Field{Name: "tags", Label: "Tags", Type: "array"},
+	)); err != nil {
+		t.Fatalf("register panel: %v", err)
+	}
+	validator, err := admin.NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
+	if err != nil {
+		t.Fatalf("validator init failed: %v", err)
+	}
+	handler := &contentEntryHandlers{
+		admin:          adm,
+		cfg:            cfg,
+		formTemplate:   "resources/content/form",
+		formRenderer:   validator,
+		templateExists: func(string) bool { return true },
+	}
+	open := func(page func(router.Context, string) error, id string) url.Values {
+		t.Helper()
+		values := url.Values{}
+		ctx := router.NewMockContext()
+		ctx.ParamsM["id"] = id
+		ctx.On("Context").Return(context.Background())
+		ctx.On("Render", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			view := requireTestValue[router.ViewContext](t, args.Get(1), "form view")
+			values = submittedByForm(t, requireTestValue[string](t, view["form_html"], "form html"))
+		}).Return(nil).Once()
+		if pageErr := page(ctx, "albums"); pageErr != nil {
+			t.Fatalf("open form: %v", pageErr)
+		}
+		return values
+	}
+	save := func(action func(router.Context, string) error, id string, values url.Values) {
+		t.Helper()
+		ctx := router.NewMockContext()
+		ctx.ParamsM["id"] = id
+		ctx.HeadersM["Content-Type"] = "application/x-www-form-urlencoded"
+		ctx.On("Context").Return(context.Background())
+		ctx.On("Body").Return([]byte(values.Encode()))
+		ctx.On("Redirect", mock.Anything).Return(nil).Once()
+		if saveErr := action(ctx, "albums"); saveErr != nil {
+			t.Fatalf("save form: %v", saveErr)
+		}
+	}
+
+	save(handler.createForPanel, "", open(handler.newForPanel, ""))
+	lists := map[string][]any{
+		"pictures": {"/media/b.jpg", "/media/a.jpg"},
+		"sections": {map[string]any{"_type": "hero", "title": "Q & A"}},
+		"tags":     {"news", map[string]any{"name": "sport"}},
+	}
+	entry := map[string]any{"title": "Summer"}
+	for name, list := range lists {
+		entry[name] = list
+	}
+	if _, err = repo.Create(context.Background(), entry); err != nil {
+		t.Fatalf("seed album: %v", err)
+	}
+	save(handler.updateForPanel, "2", open(handler.editForPanel, "2"))
+
+	for id, title := range map[string]string{"1": "", "2": "Summer"} {
+		saved, getErr := repo.Get(context.Background(), id)
+		if getErr != nil {
+			t.Fatalf("get album %s: %v", id, getErr)
+		}
+		if saved["title"] != title {
+			t.Errorf("album %s: expected title %q, got %v", id, title, saved["title"])
+		}
+		for name, list := range lists {
+			want := []any{}
+			if id == "2" {
+				want = list
+			}
+			if !reflect.DeepEqual(saved[name], want) {
+				t.Errorf("album %s: expected %s %#v, got %#v", id, name, want, saved[name])
+			}
+		}
+	}
+}
+
+// submittedByForm returns what a browser sends when nobody touches the form.
+func submittedByForm(t *testing.T, form string) url.Values {
+	t.Helper()
+	root, err := html.Parse(strings.NewReader(form))
+	if err != nil {
+		t.Fatalf("parse form: %v", err)
+	}
+	values := url.Values{}
+	for node := range root.Descendants() {
+		attributes := map[string]string{}
+		for _, attribute := range node.Attr {
+			attributes[attribute.Key] = attribute.Val
+		}
+		if _, disabled := attributes["disabled"]; disabled || attributes["name"] == "" {
+			continue
+		}
+		switch node.Data {
+		case "input":
+			values.Add(attributes["name"], attributes["value"])
+		case "textarea":
+			text := ""
+			if node.FirstChild != nil {
+				text = node.FirstChild.Data
+			}
+			values.Add(attributes["name"], text)
+		}
+	}
+	return values
 }

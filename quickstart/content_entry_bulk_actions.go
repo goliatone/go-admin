@@ -17,7 +17,7 @@ type contentEntryBulkActionContext struct {
 
 func buildContentEntryBulkActionContext(
 	adm *admin.Admin,
-	panel *admin.Panel,
+	schema admin.Schema,
 	panelName string,
 	c router.Context,
 	urls urlkit.Resolver,
@@ -27,11 +27,6 @@ func buildContentEntryBulkActionContext(
 	result := contentEntryBulkActionContext{
 		BaseURL: resolveAdminPanelAPIBulkBasePath(urls, cfg, basePath, panelName),
 	}
-	if panel == nil {
-		return result
-	}
-
-	schema := panel.Schema()
 	if len(schema.BulkActions) == 0 {
 		return result
 	}

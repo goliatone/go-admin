@@ -24,7 +24,7 @@ func (h *contentEntryHandlers) newForPanel(c router.Context, panelSlug string) e
 	if err != nil {
 		return err
 	}
-	if contentTypeSchema(contentType, panel) == nil {
+	if contentTypeSchema(contentType, panel.Schema()) == nil {
 		return admin.ErrNotFound
 	}
 	if guardErr := h.guardPanel(c, panelName, panel, "create"); guardErr != nil {
@@ -54,7 +54,7 @@ func (h *contentEntryHandlers) createForPanelWithCanonicalTarget(c router.Contex
 	if err != nil {
 		return err
 	}
-	schema := contentTypeSchema(contentType, panel)
+	schema := contentTypeSchema(contentType, panel.Schema())
 	if schema == nil {
 		return admin.ErrNotFound
 	}
@@ -204,7 +204,7 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 	if fallbackErr := contentEntryFallbackUpdateError(c, panelName, id, existingTranslationState); fallbackErr != nil {
 		return fallbackErr
 	}
-	schema := contentTypeSchema(contentType, panel)
+	schema := contentTypeSchema(contentType, panel.Schema())
 	record, err := h.parseUpdateRecord(c, schema)
 	if err != nil {
 		return err

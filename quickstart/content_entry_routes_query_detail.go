@@ -50,8 +50,9 @@ func (h *contentEntryHandlers) listForPanel(c router.Context, panelSlug string) 
 	if guardErr := h.guardPanel(c, panelName, panel, "read"); guardErr != nil {
 		return guardErr
 	}
-	filters := contentEntryFilters(panel)
-	columns := contentEntryColumns(panel, contentType, filters, h.defaultRenderers)
+	schema := h.panelSchema(adminCtx, panel)
+	filters := contentEntryFilters(schema)
+	columns := contentEntryColumns(schema, contentType, filters, h.defaultRenderers)
 	columns = h.withContentEntryBlockIcons(columns, adminCtx)
 	var urls urlkit.Resolver
 	if h.admin != nil {
@@ -68,13 +69,13 @@ func (h *contentEntryHandlers) listForPanel(c router.Context, panelSlug string) 
 	actionBase := path.Join(basePath, "content", slug)
 	routes := newContentEntryRoutes(basePath, slug, adminCtx.Channel)
 	routesMap := routes.routesMap()
-	if contentTypeSchema(contentType, panel) == nil {
+	if contentTypeSchema(contentType, schema) == nil {
 		routesMap["new"] = ""
 		routesMap["create"] = ""
 	}
 	dataTableID := "content-" + slug
 	listAPI := resolveAdminPanelAPICollectionURL(urls, h.cfg, basePath, panelName)
-	bulkCtx := buildContentEntryBulkActionContext(h.admin, panel, panelName, c, urls, h.cfg, basePath)
+	bulkCtx := buildContentEntryBulkActionContext(h.admin, schema, panelName, c, urls, h.cfg, basePath)
 	translationUXEnabled := h.translationUX && contentEntryPanelSupportsTranslationUX(panel)
 	stateStoreCfg := h.listStateStoreConfig(panelName, preferencesAPI != "")
 
@@ -296,7 +297,7 @@ func (h *contentEntryHandlers) detailForPanelWithID(c router.Context, panelSlug 
 			"delete": routes.delete(id),
 		}
 	}
-	fields := detailFieldsForRecord(panel, contentType, record)
+	fields := detailFieldsForRecord(h.panelSchema(adminCtx, panel), contentType, record)
 	saveSuccess := queryParamEnabled(c, "saved")
 	viewCtx := router.ViewContext{
 		"title":          h.cfg.Title,
