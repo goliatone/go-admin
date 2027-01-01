@@ -508,7 +508,7 @@ If `/admin/api/panels/preferences` returns 403, grant `admin.preferences.view` a
 
 Preferences UI extras in the web example:
 - `admin.preferences.schema_path` (`APP_ADMIN__PREFERENCES__SCHEMA_PATH`) sets a custom form schema path (file or directory containing `schema.json`).
-- `admin.preferences.json_strict` (`APP_ADMIN__PREFERENCES__JSON_STRICT=true`) enables client-side JSON validation for `raw_ui`.
+- `admin.preferences.json_strict` (`APP_ADMIN__PREFERENCES__JSON_STRICT=true`) makes the browser also refuse lists and single values in `raw_ui`, which must be a JSON object.
 
 Error handling config toggles:
 - `admin.errors.dev_mode` (`APP_ADMIN__ERRORS__DEV_MODE=true`) enables dev-mode error output (stack traces + internal messages).

@@ -163,6 +163,8 @@ func (h *UserHandlers) Create(c router.Context) error {
 	}
 	ctx := c.Context()
 
+	metadataValue, metadataErr := normalizeMetadataObjectInput(c.FormValue("metadata"))
+
 	record := map[string]any{
 		"first_name":        c.FormValue("first_name"),
 		"last_name":         c.FormValue("last_name"),
@@ -173,7 +175,17 @@ func (h *UserHandlers) Create(c router.Context) error {
 		"is_email_verified": c.FormValue("is_email_verified") != "",
 		"role":              c.FormValue("role"),
 		"status":            c.FormValue("status"),
-		"metadata":          c.FormValue("metadata"),
+		"metadata":          metadataValue,
+	}
+
+	if metadataErr != nil {
+		return h.renderUserForm(c, createUserOperation, formgenrender.RenderOptions{
+			Values: record,
+			Errors: map[string][]string{
+				"metadata": {metadataErr.Error()},
+			},
+			HiddenFields: map[string]string{"_action": "create"},
+		})
 	}
 
 	if _, err := h.Store.Create(ctx, record); err != nil {

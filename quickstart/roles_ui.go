@@ -215,7 +215,7 @@ func (h *roleHandlers) create(c router.Context) error {
 	service := h.admin.UserService()
 	record, err := buildRoleFormRecord(c)
 	if err != nil {
-		return err
+		return h.refuseMetadata(c, record)
 	}
 	_, err = service.SaveRole(c.Context(), recordToRoleRecord(record))
 	if err != nil {
@@ -243,7 +243,7 @@ func (h *roleHandlers) update(c router.Context) error {
 	id := strings.TrimSpace(c.Param("id"))
 	record, err := buildRoleFormRecord(c)
 	if err != nil {
-		return err
+		return h.refuseMetadata(c, record)
 	}
 	role := recordToRoleRecord(record)
 	role.ID = id
@@ -301,13 +301,35 @@ func (h *roleHandlers) delete(c router.Context) error {
 	return c.Redirect(h.rolesRoot)
 }
 
+// refuseMetadata shows the form again when the metadata is not a JSON object. It
+// keeps what was typed and says what is wrong. Nothing is saved.
+func (h *roleHandlers) refuseMetadata(c router.Context, record map[string]any) error {
+	messages := jsonMessages{h.admin.Translator(), resolveLocaleFromRequest(h.admin, c, h.cfg.DefaultLocale)}
+	message := messages.refusal(anyToString(record["metadata"]), messages.text("objectNotSaved", "Not saved: this needs an object in { }."))
+	id := strings.TrimSpace(c.Param("id"))
+	record["id"] = id
+	setRefusedFormStatus(c)
+	return h.renderFormWithOptions(c, record, id != "", h.formTemplate, formgenrender.RenderOptions{
+		Values:     roleFormValues(record),
+		Errors:     map[string][]string{"metadata": {message}},
+		FormErrors: []string{"Metadata – " + message},
+	})
+}
+
 func (h *roleHandlers) renderForm(c router.Context, record map[string]any, isEdit bool, template string) error {
+	opts := formgenrender.RenderOptions{}
+	if isEdit {
+		opts.Values = roleFormValues(record)
+	}
+	return h.renderFormWithOptions(c, record, isEdit, template, opts)
+}
+
+func (h *roleHandlers) renderFormWithOptions(c router.Context, record map[string]any, isEdit bool, template string, opts formgenrender.RenderOptions) error {
 	if h.formGenerator == nil {
 		return errors.New("role form generator is not configured")
 	}
 	routes := newResourceRoutes(h.basePath, "roles")
 	operationID := admin.CreateRoleOperation
-	opts := formgenrender.RenderOptions{}
 	requestCtx := c.Context()
 	if h.admin != nil {
 		requestCtx = admin.WithThemeSelectionFromRequest(requestCtx, c)
@@ -315,7 +337,6 @@ func (h *roleHandlers) renderForm(c router.Context, record map[string]any, isEdi
 	}
 	if isEdit {
 		operationID = admin.UpdateRoleOperation
-		opts.Values = roleFormValues(record)
 		if id := strings.TrimSpace(fmt.Sprint(record["id"])); id != "" {
 			opts.HiddenFields = map[string]string{"id": id}
 		}
@@ -529,22 +550,27 @@ func recordToRoleRecord(record map[string]any) admin.RoleRecord {
 	}
 }
 
+// buildRoleFormRecord reads the form. With an error, the metadata is the text that
+// was typed.
 func buildRoleFormRecord(c router.Context) (map[string]any, error) {
 	permissions := strings.TrimSpace(c.FormValue("permissions"))
 	permissionsDebug := strings.TrimSpace(c.FormValue("permissions_debug"))
 	mergedPermissions := mergePermissionValues(permissions, permissionsDebug)
-	metadata, err := parseRoleMetadata(strings.TrimSpace(c.FormValue("metadata")))
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{
+	record := map[string]any{
 		"name":        strings.TrimSpace(c.FormValue("name")),
 		"role_key":    strings.TrimSpace(c.FormValue("role_key")),
 		"description": strings.TrimSpace(c.FormValue("description")),
 		"permissions": mergedPermissions,
-		"metadata":    metadata,
 		"is_system":   strings.TrimSpace(c.FormValue("is_system")) != "",
-	}, nil
+	}
+	text := strings.TrimSpace(c.FormValue("metadata"))
+	metadata, err := parseRoleMetadata(text)
+	if err != nil {
+		record["metadata"] = text
+		return record, err
+	}
+	record["metadata"] = metadata
+	return record, nil
 }
 
 func roleFormValues(record map[string]any) map[string]any {

@@ -100,8 +100,14 @@ mod := quickstart.NewPreferencesModule(
 )
 ```
 
-`WithJSONEditorStrict(true)` enables client-side validation for the `raw_ui` JSON editor (must be valid JSON
-object before submit). When strict mode is off, the UI is lenient but the server still validates `raw_ui`.
+The JSON editor of `raw_ui` refuses broken JSON itself. The form is not sent, the text stays as it was typed, and a
+message at the field says what is wrong.
+
+`WithJSONEditorStrict(true)` makes the browser also refuse a list or a single value, because `raw_ui` must be a JSON
+object. Without it, only the server refuses them, with the general error page.
+
+With go-formgen v0.35.1, the editor does not check its text yet. Broken JSON then only stays in the browser in strict
+mode. The server validates `raw_ui` in every case.
 
 ## Project-specific fields (per-project form extensions)
 

@@ -2,6 +2,9 @@ package quickstart
 
 import (
 	"context"
+	"html"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -154,6 +157,84 @@ func TestRoleHandlersRenderFormInjectsCSRFField(t *testing.T) {
 		t.Fatalf("render form: %v", err)
 	}
 	ctx.AssertExpectations(t)
+}
+
+// The browser refuses broken JSON too. This is for forms that are sent without it.
+func TestRoleHandlersRefuseBrokenMetadata(t *testing.T) {
+	cfg := admin.Config{BasePath: "/admin", DefaultLocale: "en"}
+	invalid, object := "Not saved: this isn't valid JSON.", "Not saved: this needs an object in { }."
+	for name, test := range map[string]struct{ typed, message string }{
+		"missing bracket": {"{\r\n  \"team\": \"news\"", invalid + " Look at line 2."},
+		"no JSON at all":  {"news", invalid},
+		"list":            {`["news"]`, object},
+		"number":          {"5", object},
+	} {
+		t.Run(name, func(t *testing.T) {
+			adm, err := admin.New(cfg, admin.Dependencies{Authorizer: allowAllNav{}})
+			if err != nil {
+				t.Fatalf("new admin: %v", err)
+			}
+			roles := adm.UserService()
+			editor, err := roles.SaveRole(t.Context(), admin.RoleRecord{Name: "Editor", RoleKey: "editor", Metadata: map[string]any{"team": "sport"}})
+			if err != nil {
+				t.Fatalf("save role: %v", err)
+			}
+			_, before, err := roles.ListRoles(t.Context(), admin.ListOptions{})
+			if err != nil {
+				t.Fatalf("list roles: %v", err)
+			}
+			formGen, err := admin.NewRoleFormGenerator(cfg)
+			if err != nil {
+				t.Fatalf("new role form generator: %v", err)
+			}
+			handler := newRoleHandlersWithRoutes(adm, cfg, formGen, nil, "resources/roles/form", "", "", "/admin", nil)
+
+			for id, save := range map[string]func(router.Context) error{"": handler.create, editor.ID: handler.update} {
+				answer := jsonAnswer{}
+				ctx := router.NewMockContext()
+				ctx.ParamsM["id"] = id
+				ctx.On("Context").Return(t.Context())
+				for field, value := range map[string]string{
+					"name": "Reporter", "role_key": "reporter", "description": "Writes", "permissions": "admin.users.view", "metadata": test.typed,
+				} {
+					ctx.On("FormValue", field).Return(value)
+				}
+				ctx.On("FormValue", mock.Anything).Return("")
+				ctx.On("Render", "resources/roles/form", mock.Anything).Run(func(args mock.Arguments) {
+					view := requireTestValue[router.ViewContext](t, args.Get(1), "view")
+					answer.form = requireTestValue[string](t, view["form_html"], "form")
+				}).Return(nil)
+				if err := save(ctx); err != nil {
+					t.Fatalf("expected the form again, got %v", err)
+				}
+				if ctx.StatusCodeM != http.StatusUnprocessableEntity {
+					t.Errorf("expected status 422, got %d", ctx.StatusCodeM)
+				}
+				if want, got := []string{"Metadata – " + test.message}, answer.problems(t); !slices.Equal(got, want) {
+					t.Errorf("expected %q, got %q", want, got)
+				}
+				if !strings.Contains(answer.form, `data-validation-message="`+html.EscapeString(test.message)+`"`) {
+					t.Errorf("expected the message also at the field")
+				}
+				sends := submittedByForm(t, answer.form)
+				for field, want := range map[string]string{
+					"name": "Reporter", "role_key": "reporter", "description": "Writes", "permissions": "admin.users.view", "metadata": test.typed, "id": id,
+				} {
+					// Valid JSON comes back with its own indentation.
+					if got := sends.Get(field); strings.Join(strings.Fields(got), "") != strings.Join(strings.Fields(want), "") {
+						t.Errorf("expected the form to keep %s %q, got %q", field, want, got)
+					}
+				}
+			}
+
+			if _, after, err := roles.ListRoles(t.Context(), admin.ListOptions{}); err != nil || after != before {
+				t.Errorf("expected %d roles, got %d and error %v", before, after, err)
+			}
+			if got, err := roles.GetRole(t.Context(), editor.ID); err != nil || got.Name != "Editor" || got.Metadata["team"] != "sport" {
+				t.Errorf("expected the role to stay as it was, got %+v and error %v", got, err)
+			}
+		})
+	}
 }
 
 func TestRegisterRolesUIRoutesWiresCustomRolesSurface(t *testing.T) {

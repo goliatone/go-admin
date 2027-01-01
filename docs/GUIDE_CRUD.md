@@ -947,6 +947,41 @@ UI schema/capability metadata, or
 default is `reject`; use `preserve` only for content types where sparse browser
 submissions should retain existing rows.
 
+### Broken JSON In A Form
+
+Canonical new/edit pages do not save a form when one of its JSON fields holds
+broken JSON, such as a missing closing bracket. The server answers with status
+422 and the same form. It keeps everything that was typed, shows a message at
+the field, and names the field at the top: "Display settings – Not saved: this
+isn't valid JSON. Look at line 4."
+
+- JSON fields are objects that the form shows as text or in the JSON editor, and
+  lists in the JSON editor. Those inside objects, rows, and blocks count too.
+- They take an object, a list, or `null`, and may be empty. A single value such
+  as `5` or `"dark"` is refused.
+- Text fields accept any text, also when it looks like JSON.
+- Broken text that is already stored does not keep the other fields from being
+  saved. It stays as it is until somebody changes it.
+- Editorial actions such as Publish do not store the form, so they still work.
+- JSON requests are not checked here. Validate them in the repository.
+
+With a go-formgen release after v0.35.1, the browser already refuses such a form
+and explains the mistake at the field. With v0.35.1, only the server does.
+Blocks from the block library are checked in the browser alone, because the
+schema of the panel does not describe them.
+
+The role form refuses metadata that is not a JSON object in the same way. Your
+own form handlers have to check their JSON fields themselves.
+
+Both messages can be translated with `admin.Dependencies.Translator`, like the
+labels of the form. The server uses the keys
+`formgen.jsonEditor.invalidNotSaved`, `formgen.jsonEditor.line`,
+`formgen.jsonEditor.structureNotSaved`, and, for role metadata,
+`formgen.jsonEditor.objectNotSaved`. go-formgen's customization guide lists all
+keys of the browser. Pages outside the canonical new/edit routes, such as roles
+and preferences, show the browser's messages in English unless an element around
+the form has the attribute `data-json-editor-messages`.
+
 For the full rendering, overlay, component, and template customization flow, see
 `docs/GUIDE_FORMGEN.md`.
 

@@ -145,7 +145,7 @@ and [runnable starter](../examples/admin-shell/README.md) for ownership details.
 - `RegisterTranslationQueuePermissions(register PermissionRegisterFunc) error` - Inputs: register func; outputs: error (registers translation queue permissions).
 - `NewPreferencesModule(cfg admin.Config, menuParent string, opts ...PreferencesModuleOption) admin.Module` - Inputs: admin config, optional menu parent, preferences module options. Outputs: configured Preferences module.
 - `WithPreferencesSchemaPath(path string) PreferencesModuleOption` - Inputs: schema path (file or directory); outputs: option that overrides the Preferences form schema.
-- `WithPreferencesJSONEditorStrict(strict bool) PreferencesModuleOption` - Inputs: strict toggle; outputs: option that enforces client-side JSON validation for `raw_ui`.
+- `WithPreferencesJSONEditorStrict(strict bool) PreferencesModuleOption` - Inputs: strict toggle; outputs: option that makes the browser refuse lists and single values in `raw_ui`, which must be a JSON object. The JSON editor refuses broken JSON without it.
 - `NewFiberErrorHandler(adm *admin.Admin, cfg admin.Config, isDev bool, opts ...FiberErrorHandlerOption) fiber.ErrorHandler` - Inputs: admin, config, dev flag + options. Outputs: Fiber error handler.
 - `WithFiberErrorMappers(mappers ...goerrors.ErrorMapper) FiberErrorHandlerOption` - Inputs: extra mappers; outputs: error handler option (appended to defaults).
 - `NewViewEngine(baseFS fs.FS, opts ...ViewEngineOption) (fiber.Views, error)` - Inputs: base FS and view options. Outputs: Fiber views engine and error.
@@ -1101,6 +1101,10 @@ When canonical panel UI routes are active (`PanelUIRouteModeCanonical`), the
 base panel route (`/admin/<panel>`) uses the panel entry mode. For example,
 `detail_current_user` renders detail for the authenticated user; default mode
 remains list/datagrid.
+
+Create and edit pages do not save a form with broken JSON in a JSON field. They
+answer with status 422, the form as it was typed, and a message that names the
+field. The CRUD guide lists the rules and the translation keys.
 
 ### Panel list template contract
 For list templates rendered from quickstart panel/content-entry routes, use `datagrid_config` as the canonical contract for DataGrid wiring:
@@ -2292,7 +2296,7 @@ r.Get(path.Join(cfg.BasePath, "api", "debug", "scope"), wrapAuthed(quickstart.Sc
 - The preferences guide covers module behavior, traces, and clear semantics.
 - If you want quickstart to build the repo (for example, to enable caching), pass `WithGoUsersPreferencesRepositoryFactory` to `NewAdmin`.
 - Use `NewPreferencesModule` with `WithPreferencesSchemaPath` to override the form schema (file path or a directory containing `schema.json`).
-- Use `WithPreferencesJSONEditorStrict(true)` to enforce client-side JSON validation of `raw_ui` (default is lenient; server-side validation still applies).
+- Use `WithPreferencesJSONEditorStrict(true)` to refuse lists and single values in `raw_ui` in the browser already. Broken JSON never leaves the JSON editor, except with go-formgen v0.35.1, which needs the strict mode for that. Server-side validation applies in every case.
 
 ```go
 prefsStore, err := quickstart.NewGoUsersPreferencesStore(preferenceRepo)

@@ -4,6 +4,9 @@ import { parseJSONValue } from '../shared/json-parse.js';
   const ROOT_SELECTOR = '[data-preferences-form]';
   const INPUT_SELECTOR = 'textarea[name="raw_ui"]';
   const JSON_EDITOR_SELECTOR = '[data-json-editor="true"]';
+  // An editor with this attribute refuses broken JSON itself and says what is
+  // wrong. go-formgen v0.35.1 does not have it yet.
+  const CHECKS_ITSELF_ATTR = 'data-json-editor-type';
   const INVALID_JSON_MESSAGE = 'raw_ui must be valid JSON';
   const INVALID_TYPE_MESSAGE = 'raw_ui must be a JSON object';
 
@@ -44,37 +47,28 @@ import { parseJSONValue } from '../shared/json-parse.js';
     }
   };
 
-  const validateRawUI = (
-    input: HTMLTextAreaElement,
-    root: HTMLElement | null,
-    strict: boolean,
-    normalize: boolean
-  ): boolean => {
+  const validateRawUI = (input: HTMLTextAreaElement, root: HTMLElement | null): boolean => {
     const parsed = parseJSON(input.value || '');
-    if (parsed.empty) {
-      setValidity(input, root, '');
+    if (parsed.error && root?.hasAttribute(CHECKS_ITSELF_ATTR)) {
+      input.setCustomValidity('');
       return true;
     }
 
+    let message = '';
     if (parsed.error) {
-      if (strict) {
-        setValidity(input, root, INVALID_JSON_MESSAGE);
-        return false;
-      }
-      setValidity(input, root, '');
-      return true;
+      message = INVALID_JSON_MESSAGE;
+    } else if (!parsed.empty && !isObject(parsed.value)) {
+      message = INVALID_TYPE_MESSAGE;
     }
+    setValidity(input, root, message);
+    return !message;
+  };
 
-    if (strict && !isObject(parsed.value)) {
-      setValidity(input, root, INVALID_TYPE_MESSAGE);
-      return false;
-    }
-
-    setValidity(input, root, '');
-    if (normalize) {
+  const normalizeRawUI = (input: HTMLTextAreaElement) => {
+    const parsed = parseJSON(input.value || '');
+    if (!parsed.empty && !parsed.error) {
       input.value = JSON.stringify(parsed.value, null, 2);
     }
-    return true;
   };
 
   const initContainer = (container: HTMLElement) => {
@@ -84,29 +78,25 @@ import { parseJSONValue } from '../shared/json-parse.js';
       return;
     }
 
-    const strict = container.dataset.jsonEditorStrict === 'true';
+    // The template writes True or False.
+    const strict = container.dataset.jsonEditorStrict?.toLowerCase() === 'true';
     const root = input.closest<HTMLElement>(JSON_EDITOR_SELECTOR);
 
-    const handleLiveValidation = () => {
-      if (!strict) {
-        setValidity(input, root, '');
-        return;
-      }
-      validateRawUI(input, root, strict, false);
-    };
-
-    input.addEventListener('input', handleLiveValidation);
-    input.addEventListener('blur', handleLiveValidation);
+    if (strict) {
+      const handleLiveValidation = () => validateRawUI(input, root);
+      input.addEventListener('input', handleLiveValidation);
+      input.addEventListener('blur', handleLiveValidation);
+      handleLiveValidation();
+    }
 
     form.addEventListener('submit', (event) => {
-      const ok = validateRawUI(input, root, strict, true);
-      if (!ok && strict) {
+      if (strict && !validateRawUI(input, root)) {
         event.preventDefault();
         input.reportValidity();
+        return;
       }
+      normalizeRawUI(input);
     });
-
-    handleLiveValidation();
   };
 
   const boot = () => {

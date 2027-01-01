@@ -34,7 +34,7 @@ func (h *contentEntryHandlers) newForPanel(c router.Context, panelSlug string) e
 		"locale": defaultLocaleValue("", h.cfg.DefaultLocale),
 		"status": "draft",
 	}
-	return h.renderForm(c, panelName, panel, contentType, adminCtx, values, nil, false, "")
+	return h.withJSONMessages(adminCtx.Locale).renderForm(c, panelName, panel, contentType, adminCtx, values, nil, false, "")
 }
 
 func (h *contentEntryHandlers) Create(c router.Context) error {
@@ -68,10 +68,15 @@ func (h *contentEntryHandlers) createForPanelWithCanonicalTarget(c router.Contex
 	if locale := strings.TrimSpace(anyToString(record["locale"])); locale == "" {
 		record["locale"] = defaultLocaleValue("", h.cfg.DefaultLocale)
 	}
+	if panel.HasEditorialBinding() && !panel.AllowEditorialWrite(c) {
+		return admin.ErrForbidden
+	}
+	if refused, refuseErr := h.refuseBrokenJSON(c, contentEntrySave{
+		panel: panel, panelName: panelName, contentType: contentType, adminCtx: adminCtx, schema: schema, record: record,
+	}); refused {
+		return refuseErr
+	}
 	if panel.HasEditorialBinding() {
-		if !panel.AllowEditorialWrite(c) {
-			return admin.ErrForbidden
-		}
 		record = editorialPayload(record, schema)
 	} else if status := strings.TrimSpace(anyToString(record["status"])); status == "" {
 		record["status"] = "draft"
@@ -133,7 +138,7 @@ func (h *contentEntryHandlers) editForPanel(c router.Context, panelSlug string) 
 	if !panel.HasEditorialBinding() {
 		previewURL = h.previewActionURLForRecord(c, panelName, id, record, contentType)
 	}
-	return h.renderForm(c, panelName, panel, contentType, adminCtx, values, record, true, previewURL)
+	return h.withJSONMessages(adminCtx.Locale).renderForm(c, panelName, panel, contentType, adminCtx, values, record, true, previewURL)
 }
 
 func (h *contentEntryHandlers) Preview(c router.Context) error {
@@ -205,16 +210,18 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 		return fallbackErr
 	}
 	schema := contentTypeSchema(contentType, panel.Schema())
-	record, err := h.parseUpdateRecord(c, schema)
+	record, err := h.parseUpdateRecord(c, schema, existingRecord)
 	if err != nil {
 		return err
-	}
-	if !isJSONRequest(c) {
-		keepStoredJSON(record, contentEntryValues(existingRecord), schema)
 	}
 	routes := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
 	if handled, actionErr := runEditorialAction(c, panel, adminCtx, routes, id, record); handled {
 		return actionErr
+	}
+	if refused, refuseErr := h.refuseBrokenJSON(c, contentEntrySave{
+		panel: panel, panelName: panelName, contentType: contentType, adminCtx: adminCtx, schema: schema, id: id, stored: existingRecord, record: record,
+	}); refused {
+		return refuseErr
 	}
 	record, err = h.applyFormUpdateIntent(c, contentType, schema, existingRecord, record)
 	if err != nil {
@@ -429,13 +436,16 @@ func (h *contentEntryHandlers) applyFormUpdateIntent(c router.Context, contentTy
 	return contentEntryApplyUpdateIntent(record, existingRecord, schema, uiSchema, capabilities, h.updateIntent)
 }
 
-func (h *contentEntryHandlers) parseUpdateRecord(c router.Context, schema map[string]any) (map[string]any, error) {
+func (h *contentEntryHandlers) parseUpdateRecord(c router.Context, schema, existingRecord map[string]any) (map[string]any, error) {
 	record, err := h.parseFormPayload(c, schema)
 	if err != nil {
 		return nil, err
 	}
 	if locale := strings.TrimSpace(anyToString(record["locale"])); locale == "" {
 		record["locale"] = defaultLocaleValue("", h.cfg.DefaultLocale)
+	}
+	if !isJSONRequest(c) {
+		keepStoredJSON(record, contentEntryValues(existingRecord), schema)
 	}
 	return record, nil
 }

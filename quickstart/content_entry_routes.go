@@ -316,7 +316,7 @@ type contentEntryHandlers struct {
 	permission         string
 	authResource       string
 	contentTypes       admin.CMSContentTypeService
-	formRenderer       *admin.FormgenSchemaValidator
+	formRenderer       contentEntryFormRenderer
 	templateExists     templateExistsFunc
 	defaultRenderers   map[string]string
 	translationUX      bool
@@ -332,6 +332,10 @@ func newContentEntryHandlers(adm *admin.Admin, cfg admin.Config, viewCtx UIViewC
 	if adm != nil {
 		contentTypes = adm.ContentTypeService()
 	}
+	var formRenderer contentEntryFormRenderer
+	if opts.formRenderer != nil {
+		formRenderer = opts.formRenderer
+	}
 	return &contentEntryHandlers{
 		admin:              adm,
 		cfg:                cfg,
@@ -342,7 +346,7 @@ func newContentEntryHandlers(adm *admin.Admin, cfg admin.Config, viewCtx UIViewC
 		permission:         strings.TrimSpace(opts.permission),
 		authResource:       strings.TrimSpace(opts.authResource),
 		contentTypes:       contentTypes,
-		formRenderer:       opts.formRenderer,
+		formRenderer:       formRenderer,
 		templateExists:     opts.templateExists,
 		defaultRenderers:   cloneStringMap(opts.defaultRenderers),
 		translationUX:      opts.translationUX,
