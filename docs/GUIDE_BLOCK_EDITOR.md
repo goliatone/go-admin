@@ -579,6 +579,9 @@ The hidden output field contains JSON:
 ]
 ```
 
+JSON editor fields are written as JSON values. A field that has not been changed
+keeps its stored value, for example an object or a number in a text field.
+
 ---
 
 ## 11. Icon Picker

@@ -172,6 +172,9 @@ function readFieldValue(elements: Array<HTMLInputElement | HTMLSelectElement | H
       return first.checked;
     }
   }
+  if (first.hasAttribute('data-json-editor-input')) {
+    return parseJSONValue(first.value, first.value);
+  }
   return first.value;
 }
 
@@ -235,7 +238,54 @@ function setFieldValue(element: HTMLInputElement | HTMLSelectElement | HTMLTextA
     });
     return;
   }
-  element.value = String(value);
+  // A list with one control per entry keeps its plain text.
+  const asJSON = typeof value === 'object' && !isArrayFieldForCollection(element, element.name);
+  element.value = asJSON ? JSON.stringify(value, null, element instanceof HTMLTextAreaElement ? 2 : 0) : String(value);
+  const preview = element.closest('[data-json-editor]')?.querySelector('[data-json-editor-preview]');
+  if (preview) preview.textContent = element.value;
+}
+
+// Controls hold text. What a block has stored is kept next to what its controls
+// show for it, so an untouched field keeps its objects, lists and numbers.
+const storedFields = new WeakMap<HTMLElement, Map<string, { shown: string | undefined; value: any }>>();
+
+function readBlockFields(item: HTMLElement): Map<string, any> {
+  const groups = new Map<string, Array<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>>();
+  item.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea').forEach((field) => {
+    if (field.dataset.blockIgnore === 'true' || field.hasAttribute('data-block-ignore')) return;
+    const key = field.getAttribute('data-block-field-name') || field.name || '';
+    if (!key) return;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(field);
+  });
+  const values = new Map<string, any>();
+  groups.forEach((group, key) => {
+    const arrayField = group.some((field) => isArrayFieldForCollection(field, key));
+    values.set(key, arrayField ? readArrayFieldValues(group) : readFieldValue(group));
+  });
+  return values;
+}
+
+function rememberStoredFields(item: HTMLElement, values: Record<string, any>): void {
+  const stored = new Map<string, { shown: string | undefined; value: any }>();
+  readBlockFields(item).forEach((shown, key) => {
+    const value = getByPath(values, key);
+    if (value !== undefined) stored.set(key, { shown: JSON.stringify(shown), value });
+  });
+  storedFields.set(item, stored);
+}
+
+function collectBlockData(item: HTMLElement): Record<string, any> {
+  const data: Record<string, any> = {};
+  const stored = storedFields.get(item);
+  readBlockFields(item).forEach((shown, key) => {
+    const before = stored?.get(key);
+    const value = before && before.shown === JSON.stringify(shown) ? before.value : shown;
+    if (value !== undefined) {
+      setByPath(data, stripArrayFieldSuffix(key), value);
+    }
+  });
+  return data;
 }
 
 function collectTemplates(root: HTMLElement, config: BlockEditorConfig): Map<string, BlockTemplate> {
@@ -767,54 +817,6 @@ function getBlockPositionInfo(list: HTMLElement, item: HTMLElement): { label: st
 }
 
 /**
- * Collect block data for cross-editor drag
- */
-function collectBlockData(item: HTMLElement): Record<string, any> {
-  const data: Record<string, any> = {};
-  item.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea').forEach((field) => {
-    const key = field.getAttribute('data-block-field-name') || field.name;
-    if (!key || field.dataset.blockIgnore === 'true') return;
-    const arrayField = isArrayFieldForCollection(field, key);
-    if (arrayField && field instanceof HTMLInputElement && field.type === 'hidden' && field.value.trim() === '') return;
-    if (field instanceof HTMLInputElement && field.type === 'checkbox') {
-      if (arrayField) {
-        const normalizedKey = stripArrayFieldSuffix(key);
-        if (data[normalizedKey] === undefined) data[normalizedKey] = [];
-        if (field.checked) assignBlockFieldValue(data, key, field.value, true);
-      } else {
-        assignBlockFieldValue(data, key, field.checked, false);
-      }
-    } else if (field instanceof HTMLSelectElement && field.multiple) {
-      assignBlockFieldValue(data, key, Array.from(field.selectedOptions).map((opt) => opt.value), false);
-    } else {
-      assignBlockFieldValue(data, key, field.value, arrayField);
-    }
-  });
-  data._type = item.dataset.blockType || '';
-  data._schema = item.dataset.blockSchema || '';
-  return data;
-}
-
-function assignBlockFieldValue(data: Record<string, any>, rawKey: string, value: any, arrayField: boolean): void {
-  const key = rawKey.endsWith('[]') ? rawKey.slice(0, -2) : rawKey;
-  if (!key) return;
-  if (!arrayField) {
-    data[key] = value;
-    return;
-  }
-  const existing = data[key];
-  if (Array.isArray(existing)) {
-    existing.push(value);
-    return;
-  }
-  if (existing !== undefined) {
-    data[key] = [existing, value];
-    return;
-  }
-  data[key] = [value];
-}
-
-/**
  * Auto-scroll during drag when near edges
  */
 function setupAutoScroll(
@@ -939,22 +941,7 @@ export function initBlockEditor(root: HTMLElement): void {
     let hasValidationErrors = false;
 
     const payload = items.map((item) => {
-      const data: Record<string, any> = {};
-      const groups = new Map<string, Array<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>>();
-      item.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea').forEach((field) => {
-        if (field.dataset.blockIgnore === 'true' || field.hasAttribute('data-block-ignore')) return;
-        const key = field.getAttribute('data-block-field-name') || field.name || '';
-        if (!key) return;
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key)!.push(field);
-      });
-      groups.forEach((group, key) => {
-        const arrayField = group.some((field) => isArrayFieldForCollection(field, key));
-        const value = arrayField ? readArrayFieldValues(group) : readFieldValue(group);
-        if (value !== undefined) {
-          setByPath(data, stripArrayFieldSuffix(key), value);
-        }
-      });
+      const data = collectBlockData(item);
       const blockType = item.dataset.blockType || data._type || '';
       if (blockType) data._type = blockType;
 
@@ -1136,6 +1123,7 @@ export function initBlockEditor(root: HTMLElement): void {
 
     if (values) {
       fillValues(wrapper, values);
+      rememberStoredFields(wrapper, values);
     }
 
     // Mark required fields with visual indicators (Phase 7.2)
@@ -1280,7 +1268,11 @@ export function initBlockEditor(root: HTMLElement): void {
         event.dataTransfer.setData('text/plain', 'block');
 
         if (enableCrossEditor) {
-          const blockData = collectBlockData(item);
+          const blockData = {
+            ...collectBlockData(item),
+            _type: item.dataset.blockType || '',
+            _schema: item.dataset.blockSchema || '',
+          };
           event.dataTransfer.setData('application/x-block', JSON.stringify(blockData));
         }
 
@@ -1673,9 +1665,11 @@ export function initBlockEditor(root: HTMLElement): void {
     });
   };
 
-  // Observe for new blocks to make their headers focusable
+  // Observe for new blocks to make their headers focusable and start their JSON
+  // editors. go-formgen starts only the editors that a page contains when it loads.
   const observer = new MutationObserver(() => {
     makeHeadersFocusable();
+    (window as any).FormgenBehaviors?.initJSONEditors?.();
   });
   observer.observe(list, { childList: true, subtree: true });
 

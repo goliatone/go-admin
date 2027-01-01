@@ -220,6 +220,89 @@ test('block editor cross-editor drag serializes checkbox arrays as selected valu
   assert.deepEqual(emptyDragged.tags, []);
 });
 
+const cardEditor = `
+  <div data-block-editor data-block-sortable="true" data-component-config='{"enableCrossEditor":true}'>
+    <div data-block-list></div>
+    <input type="hidden" name="blocks" data-block-output value="" />
+    <select data-block-add-select></select>
+    <button type="button" data-block-add>Add</button>
+    <template data-block-template data-block-type="card" data-block-label="Card">
+      <div data-json-editor="true">
+        <textarea name="settings" data-json-editor-input="true">{}</textarea>
+        <pre data-json-editor-preview>{}</pre>
+      </div>
+      <textarea name="layout.grid" data-json-editor-input="true">{}</textarea>
+      <input type="number" name="columns" value="1" />
+      <input name="legacy" />
+    </template>
+  </div>
+`;
+
+const storedCard = () => ({
+  _type: 'card',
+  _schema: 'card@v2.0.0',
+  settings: { theme: 'dark', 'a.b': { sizes: [1, '2', null], html: '<b>' } },
+  layout: { grid: [{ gap: 2 }] },
+  columns: 3,
+  legacy: { kept: true },
+});
+
+function openCards(blocks, editors = 1) {
+  const doc = setupEditor(`<form>${cardEditor.repeat(editors)}</form>`).window.document;
+  doc.querySelector('[data-block-output]').value = JSON.stringify(blocks);
+  initBlockEditors(doc);
+  return doc;
+}
+
+test('block editor shows stored objects as JSON and keeps untouched fields as they are', () => {
+  const doc = openCards([storedCard()]);
+  const settings = doc.querySelector('[data-block-field-name="settings"]');
+  const legacy = doc.querySelector('[data-block-field-name="legacy"]');
+  assert.deepEqual(JSON.parse(settings.value), storedCard().settings);
+  assert.equal(doc.querySelector('[data-block-item] pre').textContent, settings.value);
+  assert.equal(legacy.value, '{"kept":true}');
+  assert.deepEqual(getOutputPayload(doc), [storedCard()]);
+
+  settings.value = '{"theme":"light"}';
+  legacy.value = 'text';
+  input(settings);
+  assert.deepEqual(getOutputPayload(doc), [{ ...storedCard(), settings: { theme: 'light' }, legacy: 'text' }]);
+
+  settings.value = '{"theme":';
+  input(settings);
+  assert.equal(getOutputPayload(doc)[0].settings, '{"theme":');
+});
+
+test('block editor starts the JSON editors of new blocks and saves JSON', async () => {
+  const doc = openCards([]);
+  let started = 0;
+  window.FormgenBehaviors = { initJSONEditors: () => { started += 1; } };
+  doc.querySelector('[data-block-add-select]').value = 'card';
+  click(doc.querySelector('[data-block-add]'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.ok(started > 0);
+  const [card] = getOutputPayload(doc);
+  assert.deepEqual([card.settings, card.layout], [{}, { grid: {} }]);
+});
+
+test('block editor keeps stored objects when a block moves to another editor', () => {
+  const doc = openCards([storedCard()], 2);
+  const data = new Map();
+  const send = (target, type) => {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { setData: (key, value) => data.set(key, value), getData: (key) => data.get(key) || '', setDragImage() {} },
+    });
+    target.dispatchEvent(event);
+  };
+  send(doc.querySelector('[data-block-drag-handle]'), 'dragstart');
+  send(doc.querySelectorAll('[data-block-list]')[1], 'drop');
+
+  const output = doc.querySelectorAll('[data-block-output]')[1];
+  assert.deepEqual(JSON.parse(output.value), [storedCard()]);
+});
+
 test('block editor supports collapse and removal', () => {
   const dom = setupEditor(editorMarkup());
   initBlockEditors(dom.window.document);
