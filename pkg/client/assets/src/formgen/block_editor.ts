@@ -29,11 +29,9 @@ type BlockEditorConfig = {
 
 type DragState = {
   dragging: HTMLElement | null;
-  placeholder: HTMLElement | null;
   touchStartY: number;
   touchCurrentY: number;
   scrollInterval: number | null;
-  originalIndex: number;
 };
 
 type BlockTemplate = {
@@ -520,6 +518,13 @@ function fillGroup(group: FieldElement[], path: string, value: any): void {
   }
 }
 
+/** Lets a save pass with a stored value that the browser refuses or cannot show, such as a switch that is off. */
+function acceptStoredValue(field: FieldElement): void {
+  if (field.validity?.valid ?? true) return;
+  ['required', 'min', 'max', 'pattern'].forEach((limit) => field.removeAttribute(limit));
+  if (field.validity.typeMismatch) field.setAttribute('type', 'text');
+}
+
 /** Shows stored values in the fields of a block or a row, and remembers them. */
 function fillFields(scope: HTMLElement, values: any): void {
   const valueOf = (path: string | undefined) => (path === '' ? values : path && getByPath(values, path));
@@ -527,6 +532,7 @@ function fillFields(scope: HTMLElement, values: any): void {
     const value = valueOf(path);
     if (value != null) {
       fillGroup(group, path, value);
+      if (!isBlank(value)) group.forEach(acceptStoredValue);
       return;
     }
     const isSecret = value === undefined && tellStoredValue(group, path, values);
@@ -939,32 +945,28 @@ function showConflictReport(root: HTMLElement, report: ConflictReport): void {
  */
 function createDropIndicator(): HTMLElement {
   const indicator = document.createElement('div');
-  indicator.className = 'block-drop-indicator';
+  indicator.className = 'block-drop-indicator h-1 rounded-full bg-blue-500';
   indicator.setAttribute('data-block-drop-indicator', 'true');
   indicator.setAttribute('aria-hidden', 'true');
   return indicator;
 }
 
 /**
- * Show drop indicator at a specific position
+ * Show a line where a dragged block would land. There is none where it is already.
  */
-function showDropIndicator(
-  list: HTMLElement,
-  target: HTMLElement | null,
-  position: 'before' | 'after'
-): HTMLElement {
-  hideDropIndicators(list);
-  const indicator = createDropIndicator();
-
-  if (!target) {
-    list.appendChild(indicator);
-  } else if (position === 'before') {
-    target.parentElement?.insertBefore(indicator, target);
-  } else {
-    target.parentElement?.insertBefore(indicator, target.nextSibling);
+function showDropIndicator(list: HTMLElement, y: number, dragged: HTMLElement | null): void {
+  const items = Array.from(list.querySelectorAll<HTMLElement>('[data-block-item]'));
+  const next = items.find((item) => {
+    const { top, height } = item.getBoundingClientRect();
+    return item !== dragged && y < top + height / 2;
+  });
+  if (dragged && next === items[items.indexOf(dragged) + 1]) {
+    hideDropIndicators(list);
+    return;
   }
-
-  return indicator;
+  const line = list.querySelector('[data-block-drop-indicator]');
+  if (line && line.nextElementSibling === (next ?? null)) return;
+  list.insertBefore(line ?? createDropIndicator(), next ?? null);
 }
 
 /**
@@ -983,32 +985,6 @@ function createDragPlaceholder(item: HTMLElement): HTMLElement {
   placeholder.setAttribute('data-block-placeholder', 'true');
   placeholder.style.height = `${item.offsetHeight}px`;
   return placeholder;
-}
-
-/**
- * Get the block item at a specific Y coordinate
- */
-function getBlockAtY(list: HTMLElement, y: number, exclude?: HTMLElement): { item: HTMLElement; position: 'before' | 'after' } | null {
-  const items = Array.from(list.querySelectorAll<HTMLElement>('[data-block-item]'));
-  for (const item of items) {
-    if (item === exclude) continue;
-    const rect = item.getBoundingClientRect();
-    if (y >= rect.top && y <= rect.bottom) {
-      const position = y < rect.top + rect.height / 2 ? 'before' : 'after';
-      return { item, position };
-    }
-  }
-  // Check if below all items
-  if (items.length > 0) {
-    const lastItem = items[items.length - 1];
-    if (lastItem !== exclude) {
-      const rect = lastItem.getBoundingClientRect();
-      if (y > rect.bottom) {
-        return { item: lastItem, position: 'after' };
-      }
-    }
-  }
-  return null;
 }
 
 /**
@@ -1097,7 +1073,7 @@ function getBlockPositionInfo(list: HTMLElement, item: HTMLElement): { label: st
   const items = Array.from(list.querySelectorAll<HTMLElement>('[data-block-item]'));
   const position = items.indexOf(item) + 1;
   const total = items.length;
-  const label = item.querySelector('[data-block-header] span')?.textContent || item.dataset.blockType || 'Block';
+  const label = item.querySelector('[data-block-header] span + span')?.textContent || item.dataset.blockType || 'Block';
   return { label, position, total };
 }
 
@@ -1210,7 +1186,8 @@ export function initBlockEditor(root: HTMLElement): void {
   const baseName = root.dataset.blockField || elements.output.name;
   const sortableHint = parseBoolean(root.dataset.blockSortable);
   const sortable = config.sortable ?? sortableHint ?? false;
-  const allowDrag = config.allowDrag ?? sortable;
+  const allowDrag = sortable && (config.allowDrag ?? true);
+  const dragFromHeader = config.dragFromHeader ?? true;
   const addLabel = config.addLabel || elements.addButton?.dataset.blockAddLabel || 'Add block';
   const emptyLabel = config.emptyLabel || elements.emptyState?.dataset.blockEmptyLabel || 'No blocks added yet.';
   const validateOnInput = config.validateOnInput ?? true;
@@ -1316,9 +1293,6 @@ export function initBlockEditor(root: HTMLElement): void {
     wrapper.className = 'border border-gray-200 rounded-lg bg-white shadow-sm dark:bg-slate-900 dark:border-gray-700';
     wrapper.setAttribute('data-block-item', 'true');
     wrapper.dataset.blockType = type;
-    if (sortable) {
-      wrapper.setAttribute('draggable', 'true');
-    }
 
     const header = document.createElement('div');
     header.className = 'flex flex-wrap items-center justify-between gap-2 p-3 border-b border-gray-200 dark:border-gray-700';
@@ -1384,12 +1358,16 @@ export function initBlockEditor(root: HTMLElement): void {
     actions.appendChild(collapseBtn);
     actions.appendChild(removeBtn);
 
-    if (sortable) {
+    if (allowDrag) {
       const dragHandle = document.createElement('span');
       dragHandle.className = 'text-xs text-gray-400 cursor-move';
       dragHandle.textContent = 'Drag';
       dragHandle.setAttribute('data-block-drag-handle', 'true');
       actions.appendChild(dragHandle);
+      // Nobody could select text in a field of a block that can be dragged as a whole.
+      const grip = dragFromHeader ? header : dragHandle;
+      grip.draggable = true;
+      grip.classList.add('cursor-move');
     }
 
     header.appendChild(titleWrap);
@@ -1514,23 +1492,20 @@ export function initBlockEditor(root: HTMLElement): void {
   // =============================================================================
   // DRAG & DROP IMPLEMENTATION
   // =============================================================================
-  if (sortable && allowDrag) {
-    const dragFromHeader = config.dragFromHeader ?? true;
+  if (allowDrag) {
     const enableTouch = config.enableTouch ?? true;
     const enableAnimations = config.enableAnimations ?? true;
     const enableCrossEditor = config.enableCrossEditor ?? false;
 
     const dragState: DragState = {
       dragging: null,
-      placeholder: null,
       touchStartY: 0,
       touchCurrentY: 0,
       scrollInterval: null,
-      originalIndex: -1,
     };
 
     // Helper to check if drag should start
-    const canStartDrag = (target: HTMLElement): boolean => {
+    const canStartDrag = (target: Element): boolean => {
       // Always allow from drag handle
       if (target.closest('[data-block-drag-handle]')) return true;
       // Allow from header if configured
@@ -1542,18 +1517,58 @@ export function initBlockEditor(root: HTMLElement): void {
       return false;
     };
 
-    // Get original index before drag
-    const getItemIndex = (item: HTMLElement): number => {
-      const items = Array.from(list.querySelectorAll<HTMLElement>('[data-block-item]'));
-      return items.indexOf(item);
+    // Puts a dragged block where the line is
+    const dropBlock = (item: HTMLElement): void => {
+      const line = list.querySelector('[data-block-drop-indicator]');
+      if (!line) return;
+      line.replaceWith(item);
+      syncAll();
+      if (enableAnimations) {
+        animateReorder(list, item);
+      }
+      const info = getBlockPositionInfo(list, item);
+      announce(`${info.label} moved to position ${info.position} of ${info.total}`);
+    };
+
+    const endDrag = (): void => {
+      hideDropIndicators(list);
+      dragState.dragging?.classList.remove('block-item--dragging', 'opacity-50');
+      dragState.dragging = null;
+    };
+
+    // Reports whether somebody drags a block that can land in the list. A field may
+    // take anything else. Without one, a file or a link would replace the page.
+    const acceptsBlock = (event: DragEvent): boolean => {
+      const types = event.dataTransfer?.types ?? [];
+      if (dragState.dragging || (enableCrossEditor && types.includes('application/x-block'))) {
+        event.preventDefault();
+        return true;
+      }
+      const field = types.includes('Files') ? 'input[type="file"]' : 'input, textarea, [contenteditable]';
+      const target = event.target as Node;
+      const element = target instanceof HTMLElement ? target : target.parentElement;
+      if (!types.includes('application/x-block-type') && !element?.closest(field)) {
+        event.preventDefault();
+      }
+      return false;
     };
 
     // HTML5 Drag Events
+    let pressed: Element | null = null;
+    const press = (event: Event): void => {
+      pressed = event.target as Element;
+    };
+    list.addEventListener('pointerdown', press);
+    // Safari sends no pointerdown after a drag.
+    list.addEventListener('mousedown', press);
+
     list.addEventListener('dragstart', (event) => {
       const target = event.target;
-      if (!(target instanceof HTMLElement)) return;
+      // Selected text, links and pictures in a block can be dragged too.
+      if (!(target instanceof HTMLElement) || !target.matches('[data-block-header], [data-block-drag-handle]')) return;
 
-      if (!canStartDrag(target)) {
+      // The event names what can be dragged, and not what is under the mouse.
+      if (!canStartDrag(pressed && target.contains(pressed) ? pressed : target)) {
         event.preventDefault();
         return;
       }
@@ -1562,15 +1577,14 @@ export function initBlockEditor(root: HTMLElement): void {
       if (!item) return;
 
       dragState.dragging = item;
-      dragState.originalIndex = getItemIndex(item);
+      item.classList.add('block-item--dragging', 'opacity-50');
 
-      item.classList.add('block-item--dragging');
-
-      // Set drag data for cross-editor support
       if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', 'block');
+        event.dataTransfer.effectAllowed = enableCrossEditor ? 'copyMove' : 'move';
+        // A field outside the list would take text.
+        event.dataTransfer.setData('application/x-block-type', item.dataset.blockType || '');
 
+        // Set drag data for cross-editor support
         if (enableCrossEditor) {
           const blockData = keptEntries.get(item) ?? {
             ...collectBlockData(item),
@@ -1580,114 +1594,58 @@ export function initBlockEditor(root: HTMLElement): void {
           event.dataTransfer.setData('application/x-block', JSON.stringify(blockData));
         }
 
-        // Create custom drag image
-        const dragImage = item.cloneNode(true) as HTMLElement;
-        dragImage.style.cssText = 'position: absolute; top: -9999px; left: -9999px; opacity: 0.8; transform: rotate(2deg);';
-        document.body.appendChild(dragImage);
-        event.dataTransfer.setDragImage(dragImage, 20, 20);
-        requestAnimationFrame(() => dragImage.remove());
+        const header = item.querySelector<HTMLElement>('[data-block-header]')!;
+        const { left, top } = header.getBoundingClientRect();
+        event.dataTransfer.setDragImage(header, event.clientX - left, event.clientY - top);
       }
 
       const info = getBlockPositionInfo(list, item);
-      announce(`Dragging ${info.label} from position ${info.position} of ${info.total}. Use arrow keys to move.`);
+      announce(`Dragging ${info.label} from position ${info.position} of ${info.total}`);
+    });
+
+    let entered: EventTarget | null = null;
+    list.addEventListener('dragenter', (event) => {
+      entered = event.target;
+      acceptsBlock(event);
     });
 
     list.addEventListener('dragover', (event) => {
-      event.preventDefault();
+      if (!acceptsBlock(event)) return;
       if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = 'move';
+        event.dataTransfer.dropEffect = dragState.dragging ? 'move' : 'copy';
       }
-
-      const y = event.clientY;
-      const result = getBlockAtY(list, y, dragState.dragging || undefined);
-
-      if (result) {
-        showDropIndicator(list, result.item, result.position);
-      } else {
-        hideDropIndicators(list);
-      }
-    });
-
-    list.addEventListener('dragenter', (event) => {
-      event.preventDefault();
+      showDropIndicator(list, event.clientY, dragState.dragging);
     });
 
     list.addEventListener('dragleave', (event) => {
-      // Only hide if leaving the list entirely
-      const relatedTarget = event.relatedTarget as HTMLElement | null;
-      if (!relatedTarget || !list.contains(relatedTarget)) {
+      // Only hide if leaving the list entirely. Inside it, the next element is
+      // entered first. Safari does not name it here.
+      if (event.target === entered) {
         hideDropIndicators(list);
       }
     });
 
     list.addEventListener('drop', (event) => {
-      event.preventDefault();
-      hideDropIndicators(list);
+      if (!acceptsBlock(event)) return;
 
-      const y = event.clientY;
-      const result = getBlockAtY(list, y, dragState.dragging || undefined);
-
-      // Handle cross-editor drop
-      if (!dragState.dragging && enableCrossEditor && event.dataTransfer) {
-        const blockDataStr = event.dataTransfer.getData('application/x-block');
-        if (blockDataStr) {
-          try {
-            const blockData = JSON.parse(blockDataStr);
-            const type = blockData._type;
-            const template = type && findTemplate(templates, type);
-            if (template) {
-              const newItem = createBlockItem(template, forgetHidden(blockData));
-              if (result) {
-                if (result.position === 'before') {
-                  list.insertBefore(newItem, result.item);
-                } else {
-                  list.insertBefore(newItem, result.item.nextSibling);
-                }
-              } else {
-                list.appendChild(newItem);
-              }
-              syncAll();
-              announce(`Block ${type} added from another editor`);
-            }
-          } catch {
-            // Ignore invalid data
-          }
-        }
-        return;
-      }
-
-      if (!dragState.dragging) return;
-
-      if (result) {
-        if (result.position === 'before') {
-          list.insertBefore(dragState.dragging, result.item);
-        } else {
-          list.insertBefore(dragState.dragging, result.item.nextSibling);
-        }
-      }
-
-      if (enableAnimations) {
-        animateReorder(list, dragState.dragging);
-      }
-
-      const newIndex = getItemIndex(dragState.dragging);
-      if (newIndex !== dragState.originalIndex) {
-        const info = getBlockPositionInfo(list, dragState.dragging);
-        announce(`${info.label} moved to position ${info.position} of ${info.total}`);
-      }
-    });
-
-    list.addEventListener('dragend', () => {
-      hideDropIndicators(list);
-
+      showDropIndicator(list, event.clientY, dragState.dragging);
       if (dragState.dragging) {
-        dragState.dragging.classList.remove('block-item--dragging');
-        dragState.dragging = null;
+        dropBlock(dragState.dragging);
+      } else {
+        // A block of another editor is copied
+        const blockData = parseJSONValue<any>(event.dataTransfer?.getData('application/x-block'), null);
+        const template = blockData?._type && findTemplate(templates, blockData._type);
+        if (template) {
+          const newItem = createBlockItem(template, forgetHidden(blockData));
+          list.insertBefore(newItem, list.querySelector('[data-block-drop-indicator]'));
+          syncAll();
+          announce(`Block ${blockData._type} added from another editor`);
+        }
       }
-
-      dragState.originalIndex = -1;
-      syncAll();
+      endDrag();
     });
+
+    list.addEventListener('dragend', endDrag);
 
     // =============================================================================
     // TOUCH SUPPORT
@@ -1695,7 +1653,6 @@ export function initBlockEditor(root: HTMLElement): void {
     if (enableTouch) {
       let touchItem: HTMLElement | null = null;
       let touchClone: HTMLElement | null = null;
-      let touchStarted = false;
       const TOUCH_THRESHOLD = 10; // Minimum movement before drag starts
 
       list.addEventListener('touchstart', (event) => {
@@ -1710,7 +1667,6 @@ export function initBlockEditor(root: HTMLElement): void {
         dragState.touchStartY = touch.clientY;
         dragState.touchCurrentY = touch.clientY;
         touchItem = item;
-        touchStarted = false;
       }, { passive: true });
 
       list.addEventListener('touchmove', (event) => {
@@ -1720,14 +1676,13 @@ export function initBlockEditor(root: HTMLElement): void {
         dragState.touchCurrentY = touch.clientY;
 
         // Check if we've moved enough to start dragging
-        if (!touchStarted) {
+        if (!touchClone) {
           const delta = Math.abs(touch.clientY - dragState.touchStartY);
           if (delta < TOUCH_THRESHOLD) return;
-          touchStarted = true;
 
           // Create visual clone for dragging
           touchClone = touchItem.cloneNode(true) as HTMLElement;
-          touchClone.className = 'block-item--touch-dragging';
+          touchClone.classList.add('block-item--touch-dragging');
           touchClone.style.cssText = `
             position: fixed;
             left: 0;
@@ -1742,9 +1697,8 @@ export function initBlockEditor(root: HTMLElement): void {
           document.body.appendChild(touchClone);
 
           // Mark original as placeholder
-          touchItem.classList.add('block-item--placeholder');
+          touchItem.classList.add('block-item--placeholder', 'opacity-50');
           dragState.dragging = touchItem;
-          dragState.originalIndex = getItemIndex(touchItem);
 
           const info = getBlockPositionInfo(list, touchItem);
           announce(`Dragging ${info.label}. Move finger to reposition.`);
@@ -1753,89 +1707,38 @@ export function initBlockEditor(root: HTMLElement): void {
         event.preventDefault();
 
         // Position clone at touch point
-        if (touchClone) {
-          touchClone.style.top = `${touch.clientY - touchClone.offsetHeight / 2}px`;
-        }
+        touchClone.style.top = `${touch.clientY - touchClone.offsetHeight / 2}px`;
 
-        // Find drop target and show indicator
-        const result = getBlockAtY(list, touch.clientY, touchItem || undefined);
-        if (result) {
-          showDropIndicator(list, result.item, result.position);
-        } else {
-          hideDropIndicators(list);
-        }
+        showDropIndicator(list, touch.clientY, touchItem);
 
         // Auto-scroll
         setupAutoScroll(list, dragState);
       }, { passive: false });
 
+      const endTouch = (): void => {
+        if (dragState.scrollInterval) {
+          clearInterval(dragState.scrollInterval);
+          dragState.scrollInterval = null;
+        }
+
+        // Without a clone, the browser may have begun to drag the block itself.
+        if (touchClone) {
+          touchClone.remove();
+          touchClone = null;
+          touchItem?.classList.remove('block-item--placeholder');
+          endDrag();
+        }
+        touchItem = null;
+      };
+
       list.addEventListener('touchend', () => {
-        if (dragState.scrollInterval) {
-          clearInterval(dragState.scrollInterval);
-          dragState.scrollInterval = null;
+        if (touchItem && touchClone) {
+          dropBlock(touchItem);
         }
-
-        hideDropIndicators(list);
-
-        if (touchClone) {
-          touchClone.remove();
-          touchClone = null;
-        }
-
-        if (touchItem && touchStarted) {
-          touchItem.classList.remove('block-item--placeholder');
-
-          // Find final position
-          const result = getBlockAtY(list, dragState.touchCurrentY, touchItem);
-          if (result) {
-            if (result.position === 'before') {
-              list.insertBefore(touchItem, result.item);
-            } else {
-              list.insertBefore(touchItem, result.item.nextSibling);
-            }
-          }
-
-          if (enableAnimations) {
-            animateReorder(list, touchItem);
-          }
-
-          const newIndex = getItemIndex(touchItem);
-          if (newIndex !== dragState.originalIndex) {
-            const info = getBlockPositionInfo(list, touchItem);
-            announce(`${info.label} moved to position ${info.position} of ${info.total}`);
-          }
-
-          syncAll();
-        }
-
-        touchItem = null;
-        touchStarted = false;
-        dragState.dragging = null;
-        dragState.originalIndex = -1;
+        endTouch();
       });
 
-      list.addEventListener('touchcancel', () => {
-        if (dragState.scrollInterval) {
-          clearInterval(dragState.scrollInterval);
-          dragState.scrollInterval = null;
-        }
-
-        hideDropIndicators(list);
-
-        if (touchClone) {
-          touchClone.remove();
-          touchClone = null;
-        }
-
-        if (touchItem) {
-          touchItem.classList.remove('block-item--placeholder');
-        }
-
-        touchItem = null;
-        touchStarted = false;
-        dragState.dragging = null;
-        dragState.originalIndex = -1;
-      });
+      list.addEventListener('touchcancel', endTouch);
     }
   }
 

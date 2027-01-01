@@ -238,11 +238,23 @@ func TestInputsShowStoredTimes(t *testing.T) {
 	}
 }
 
+// Without a step, browsers refuse every number that is not a whole one.
+func TestInputsTakeTheDecimalsOfANumber(t *testing.T) {
+	properties := map[string]any{"price": map[string]any{"type": "number"}, "count": map[string]any{"type": "integer"}, "code": map[string]any{"type": "string"}}
+	html := newEntryFormForTest(false, properties).open(t, map[string]any{"price": 1.5, "count": 2}, nil)
+	for name, want := range map[string]string{"price": "any", "count": "", "code": ""} {
+		if control := attributesWithForTest(t, html, "name", name); control["id"] == "" || control["step"] != want {
+			t.Errorf("expected the step %q for %s, got %v", want, name, control)
+		}
+	}
+}
+
 // The editor of blocks draws the fields of a block only once for all blocks of a
 // kind, so its template has every text, and shows none.
 func TestBlockTemplatesExplainTheirSecrets(t *testing.T) {
-	schema := map[string]any{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "required": []any{"must"}, "properties": map[string]any{
+	schema := map[string]any{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "required": []any{"must", "lock"}, "properties": map[string]any{
 		"title": map[string]any{"type": "string"}, "pin": map[string]any{"type": "string", "format": "password"}, "must": map[string]any{"type": "string", "format": "password"},
+		"lock": map[string]any{"type": "boolean", "x-formgen": map[string]any{"sensitive": true}},
 	}}
 	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
 	if err != nil {
@@ -256,15 +268,15 @@ func TestBlockTemplatesExplainTheirSecrets(t *testing.T) {
 				t.Fatalf("render block: %v", err)
 			}
 			notes := attributesForTest(t, html, "data-stored-value-note")
-			if len(notes) != map[bool]int{false: 2, true: 0}[show] {
-				t.Fatalf("expected notes for two secrets unless they are shown, got %v from %s", notes, html)
+			if len(notes) != map[bool]int{false: 3, true: 0}[show] {
+				t.Fatalf("expected notes for three secrets unless they are shown, got %v from %s", notes, html)
 			}
 			for _, note := range notes {
 				if note["data-stored"] == "" || note["data-stored-again"] == "" || note["data-again"] == "" {
 					t.Errorf("expected the texts of a note, got %v", note)
 				}
 			}
-			if removals := attributesForTest(t, html, "data-stored-value-remove"); len(removals) != len(notes)/2 {
+			if removals := attributesForTest(t, html, "data-stored-value-remove"); len(removals) != len(notes)/3 {
 				t.Errorf("expected a box for the secret that is not required, got %v", removals)
 			}
 		})

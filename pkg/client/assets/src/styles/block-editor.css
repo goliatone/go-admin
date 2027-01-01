@@ -24,10 +24,12 @@
   outline: none;
 }
 
+[data-block-header][draggable="true"],
 [data-block-drag-handle] {
   cursor: grab;
 }
 
+[data-block-header][draggable="true"]:active,
 [data-block-drag-handle]:active {
   cursor: grabbing;
 }

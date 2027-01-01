@@ -22,7 +22,7 @@ func prepareFormgenControls(registry *components.Registry) {
 		}
 		switch name {
 		case components.NameInput:
-			descriptor.Renderer = keepTextLines(acceptSeconds(refuseSavedInput(descriptor.Renderer)))
+			descriptor.Renderer = keepTextLines(acceptFractions(refuseSavedInput(descriptor.Renderer)))
 		case components.NameTextarea, components.NameWysiwyg:
 			descriptor.Renderer = keepTextLines(descriptor.Renderer)
 		case components.NameObject, components.NameArray:
@@ -125,13 +125,16 @@ func markSecretParts(render components.Renderer) components.Renderer {
 	}
 }
 
-// acceptSeconds lets people change a stored time that has seconds. Browsers would
-// only send the form again with the very same ones.
-func acceptSeconds(render components.Renderer) components.Renderer {
+// acceptFractions lets people type what browsers refuse without a step: decimals in
+// a field that takes any number, and another time where the stored one has seconds.
+func acceptFractions(render components.Renderer) components.Renderer {
 	return func(buf *bytes.Buffer, field formgenmodel.Field, data components.ComponentData) error {
-		at, _, ok := storedTime(field.Default)
 		kind := inputKind(field)
-		if !ok || kind != "time" && kind != "datetime-local" || at.Second() == 0 && at.Nanosecond() == 0 {
+		at, _, isTime := storedTime(field.Default)
+		switch {
+		case kind == "number" && field.Type == formgenmodel.FieldTypeNumber:
+		case isTime && (kind == "time" || kind == "datetime-local") && (at.Second() != 0 || at.Nanosecond() != 0):
+		default:
 			return render(buf, field, data)
 		}
 		var control bytes.Buffer

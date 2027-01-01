@@ -1935,6 +1935,7 @@ func formgenFieldTransformer() formgenorchestrator.TransformerFunc {
 		stored, hides := ctx.Value(storedControlsContextKey{}).(storedControls)
 		if ctx.Value(blockTemplateContextKey{}) != nil {
 			form.Fields = blockRows(form.Fields)
+			acceptBlockValues(form.Fields)
 			if hides {
 				stored.attachTemplate(form.Fields)
 			}

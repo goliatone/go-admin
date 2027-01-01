@@ -286,23 +286,194 @@ test('block editor starts the JSON editors of new blocks and saves JSON', async 
   assert.deepEqual([card.settings, card.layout], [{}, { grid: {} }]);
 });
 
+/**
+ * Returns a function that sends the events of one drag, and tells whether the
+ * browser may still do what it does by itself.
+ */
+function startDrag(data = {}) {
+  const transfer = {
+    setData: (type, value) => { data[type] = value; },
+    getData: (type) => data[type] ?? '',
+    setDragImage() {},
+    get types() { return Object.keys(data); },
+  };
+  return (target, type, clientY = 0) => {
+    const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, clientY });
+    Object.defineProperty(event, 'dataTransfer', { value: transfer });
+    return target.dispatchEvent(event);
+  };
+}
+
 /** Drags the first block into the second list of a page, and returns what that one saves. */
 function dragToOtherList(doc) {
-  const data = new Map();
-  const send = (target, type) => {
-    const event = new window.Event(type, { bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'dataTransfer', {
-      value: { setData: (key, value) => data.set(key, value), getData: (key) => data.get(key) || '', setDragImage() {} },
-    });
-    target.dispatchEvent(event);
-  };
-  send(doc.querySelector('[data-block-drag-handle]'), 'dragstart');
+  const send = startDrag();
+  send(doc.querySelector('[data-block-header]'), 'dragstart');
+  send(doc.querySelectorAll('[data-block-list]')[1], 'dragover');
   send(doc.querySelectorAll('[data-block-list]')[1], 'drop');
   return JSON.parse(doc.querySelectorAll('[data-block-output]')[1].value);
 }
 
-test('block editor keeps stored objects when a block moves to another editor', () => {
-  assert.deepEqual(dragToOtherList(openCards([storedCard()], 2)), [storedCard()]);
+/** Opens one block per title. Each of them is 100 high, with a gap of 20 below it. */
+function openBlocks(titles, config = {}) {
+  const doc = setupEditor(editorMarkup(JSON.stringify(Array.from(titles, (title) => ({ _type: 'hero', title }))))).window.document;
+  doc.querySelector('[data-block-editor]').dataset.componentConfig = JSON.stringify(config);
+  initBlockEditors(doc);
+  const list = doc.querySelector('[data-block-list]');
+  const blocks = () => Array.from(list.querySelectorAll('[data-block-item]'));
+  const order = () => getOutputPayload(doc).map((entry) => entry.title).join('');
+  blocks().forEach((block) => {
+    block.animate = () => {};
+    block.getBoundingClientRect = () => ({ top: 120 * blocks().indexOf(block), height: 100, left: 0 });
+  });
+  return {
+    doc,
+    list,
+    order,
+    block: (title) => blocks()[order().indexOf(title)],
+    /** Returns the title of the block below the line, or nothing without a line. */
+    line: () => {
+      const lines = list.querySelectorAll('[data-block-drop-indicator]');
+      assert.ok(lines.length < 2);
+      return lines.length ? order()[blocks().indexOf(lines[0].nextElementSibling)] ?? 'end' : undefined;
+    },
+  };
+}
+
+test('a dragged block lands where the line is', () => {
+  for (const [title, y, line, want] of [
+    ['A', 171, 'C', 'BACD'], ['A', 230, 'C', 'BACD'], ['A', 411, 'end', 'BCDA'], ['A', 900, 'end', 'BCDA'],
+    ['D', -5, 'A', 'DABC'], ['D', 49, 'A', 'DABC'], ['D', 51, 'B', 'ADBC'], ['D', 110, 'B', 'ADBC'],
+    ['B', 289, undefined, 'ABCD'], ['B', 51, undefined, 'ABCD'], ['A', 169, undefined, 'ABCD'], ['D', 900, undefined, 'ABCD'],
+  ]) {
+    const page = openBlocks('ABCD');
+    const block = page.block(title);
+    const send = startDrag();
+    send(block.querySelector('[data-block-header]'), 'dragstart');
+    send(page.list, 'dragover', y);
+    send(page.list, 'dragover', y);
+    assert.equal(page.line(), line, `line for ${title} at ${y}`);
+    assert.ok(block.classList.contains('block-item--dragging'));
+    send(page.list, 'drop', y);
+    assert.equal(page.order(), want, `${title} at ${y}`);
+    assert.equal(page.line(), undefined);
+    assert.equal(block.classList.contains('block-item--dragging'), false);
+  }
+});
+
+test('a block can be dragged by its header only', () => {
+  const grips = (config) => Array.from(openBlocks('A', config).list.querySelectorAll('[draggable="true"]'), (grip) => Object.keys(grip.dataset)[0]);
+  assert.deepEqual(grips({}), ['blockHeader']);
+  assert.deepEqual(grips({ dragFromHeader: false }), ['blockDragHandle']);
+  for (const config of [{ allowDrag: false }, { sortable: false }, { sortable: false, allowDrag: true }]) {
+    assert.deepEqual(grips(config), []);
+    assert.equal(openBlocks('A', config).list.querySelector('[data-block-drag-handle]'), null);
+  }
+
+  const { block, list, line, order } = openBlocks('ABC');
+  const header = block('A').querySelector('[data-block-header]');
+  for (const [press, selector, starts] of [
+    ['pointerdown', '[data-block-remove]', false], ['mousedown', '[data-block-drag-handle]', true],
+    ['mousedown', '[data-block-remove]', false], ['pointerdown', '[data-block-field-name]', true],
+  ]) {
+    const send = startDrag();
+    block('A').querySelector(selector).dispatchEvent(new window.Event(press, { bubbles: true }));
+    assert.equal(send(header, 'dragstart'), starts, selector);
+    send(list, 'dragover', 200);
+    assert.equal(line(), starts ? 'C' : undefined, selector);
+    send(header, 'dragend');
+    assert.equal(line(), undefined);
+  }
+  assert.equal(order(), 'ABC');
+});
+
+test('fields of a block keep what the browser does with text and files', () => {
+  const { block, list, line } = openBlocks('ABC');
+  const field = block('A').querySelector('[data-block-field-name]');
+  const header = block('B').querySelector('[data-block-header]');
+  const upload = window.document.createElement('input');
+  upload.type = 'file';
+  const text = window.document.createElement('div');
+  text.setAttribute('contenteditable', 'true');
+  text.textContent = 'Words';
+  const words = text.firstChild;
+  block('A').append(upload, text);
+  for (const [type, left] of [['text/plain', [field, upload, words]], ['Files', [upload]], ['application/x-block-type', [field, upload, words, header]]]) {
+    for (const target of [field, upload, words, header]) {
+      for (const event of ['dragenter', 'dragover', 'drop']) {
+        assert.equal(startDrag({ [type]: 'x' })(target, event, 200), left.includes(target), `${event} of ${type}`);
+        assert.equal(line(), undefined);
+      }
+    }
+  }
+  // Selected text is dragged as text.
+  const send = startDrag();
+  assert.ok(send(field, 'dragstart'));
+  send(list, 'dragover', 200);
+  assert.equal(line(), undefined);
+});
+
+test('the line stays while the mouse moves inside the list', () => {
+  const { block, list, line } = openBlocks('ABC');
+  const [first, second] = list.querySelectorAll('[data-block-header]');
+  const send = startDrag();
+  send(block('A').querySelector('[data-block-header]'), 'dragstart');
+  send(first, 'dragenter');
+  send(list, 'dragover', 200);
+  send(second, 'dragenter');
+  send(first, 'dragleave');
+  assert.equal(line(), 'C');
+  send(second, 'dragleave');
+  assert.equal(line(), undefined);
+});
+
+test('block editor says which block moves', async () => {
+  const { block, list } = openBlocks('ABC');
+  const said = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return window.document.getElementById('block-editor-live-region').textContent;
+  };
+  const send = startDrag();
+  send(block('A').querySelector('[data-block-header]'), 'dragstart');
+  assert.equal(await said(), 'Dragging Hero from position 1 of 3');
+  send(list, 'drop', 900);
+  assert.equal(await said(), 'Hero moved to position 3 of 3');
+});
+
+test('a finger moves a block too', (t) => {
+  const { block, list, line, order } = openBlocks('ABC');
+  t.after(() => list.ownerDocument.defaultView.close()); // Ends the timer that scrolls.
+  const touch = (type, clientY = 0) => {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    event.touches = [{ target: block('A').querySelector('[data-block-header]'), clientY }];
+    return event.touches[0].target.dispatchEvent(event);
+  };
+  touch('touchstart', 50);
+  assert.ok(touch('touchmove', 55), 'a short way is no drag');
+  assert.equal(touch('touchmove', 200), false);
+  assert.equal(line(), 'C');
+  touch('touchcancel');
+  assert.deepEqual([line(), order()], [undefined, 'ABC']);
+
+  touch('touchstart', 50);
+  touch('touchmove', 200);
+  touch('touchend');
+  assert.deepEqual([line(), order()], [undefined, 'BAC']);
+  assert.equal(window.document.querySelectorAll('[data-block-item]').length, 3);
+
+  // After a long press, the browser drags the block itself and cancels the touch.
+  const send = startDrag();
+  touch('touchstart', 170);
+  send(block('A').querySelector('[data-block-header]'), 'dragstart');
+  touch('touchcancel');
+  send(list, 'dragover', 900);
+  send(list, 'drop', 900);
+  assert.equal(order(), 'BCA');
+});
+
+test('block editor copies a block with its stored objects to another editor', () => {
+  const doc = openCards([storedCard()], 2);
+  assert.deepEqual(dragToOtherList(doc), [storedCard()]);
+  assert.deepEqual(getOutputPayload(doc), [storedCard()]);
 });
 
 // Lists as go-formgen renders them for a block: one row per entry, made from a
@@ -629,6 +800,20 @@ test('a stored time with seconds or a number with decimals does not stop the for
   assert.deepEqual(['at', 'price', 'count'].map((name) => field(doc, name).step), ['any', 'any', '']);
   change(field(doc, 'price'), '12.5');
   assert.ok(doc.querySelector('form').checkValidity());
+});
+
+test('a stored value that browsers refuse does not stop the form', () => {
+  const fields = `
+    <input name="on" type="checkbox" required /><input name="link" type="url" required /><input name="at" type="datetime-local" required />
+    <input name="size" type="number" max="5" required /><select name="kind" required><option value="a">A</option></select><input name="title" required />`;
+  const block = { on: false, link: '/uploads/a.pdf', at: '2027-01-01T10:00:00Z', size: 7, kind: 'old', title: 'One' };
+  const doc = openTemplate(fields, [block, {}]);
+  const refused = () => Array.from(doc.querySelectorAll('[data-block-item]'), (item) => Array.from(item.querySelectorAll(':invalid'), (control) => control.dataset.blockFieldName));
+  assert.deepEqual(refused(), [[], ['on', 'link', 'at', 'size', 'title']]);
+  change(field(doc, 'link'), '/uploads/b.pdf');
+  assert.deepEqual(payload(doc)[0], { ...block, link: '/uploads/b.pdf' });
+  change(field(doc, 'title'), '');
+  assert.deepEqual(refused()[0], ['title']);
 });
 
 // A control for a secret as go-admin renders it for a block. The page only gets

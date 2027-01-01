@@ -601,6 +601,73 @@ func TestBlockLibraryRenderFunc_ShowsTitlesAsLabels(t *testing.T) {
 	}
 }
 
+// A form inside another one would take its fields away from the form of the page.
+func TestBlockLibraryRenderFunc_DrawsNoFormOfItsOwn(t *testing.T) {
+	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
+	if err != nil {
+		t.Fatalf("validator init failed: %v", err)
+	}
+	html, err := blockLibraryRenderFunc(context.Background(), validator)(blockLibraryRenderInput{
+		Slug: "hero",
+		Schema: map[string]any{
+			"$schema":    "https://json-schema.org/draft/2020-12/schema",
+			"type":       "object",
+			"x-formgen":  map[string]any{"layout": map[string]any{"sections": []any{map[string]any{"id": "main", "title": "Main"}, map[string]any{"id": "more", "title": "More"}}}},
+			"properties": map[string]any{"headline": map[string]any{"type": "string"}, "price": map[string]any{"type": "number"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	if strings.Contains(html, "<form") || strings.Contains(html, `type="submit"`) {
+		t.Errorf("expected only fields, got %s", html)
+	}
+	wrappers := attributesForTest(t, html, "data-formgen-render-mode")
+	if len(wrappers) != 1 || wrappers[0]["class"] != "space-y-6" {
+		t.Errorf("expected space between the sections, got %v", wrappers)
+	}
+	for _, name := range []string{"headline", "price"} {
+		if control := attributesWithForTest(t, html, "name", name); control["type"] == "" {
+			t.Errorf("expected a control for %s, got %s", name, html)
+		}
+	}
+}
+
+// A switch that is off, a list without entries and the address of an upload are
+// valid, and nobody can see the control for rich text.
+func TestBlockLibraryRenderFunc_LetsBrowsersAcceptValidValues(t *testing.T) {
+	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
+	if err != nil {
+		t.Fatalf("validator init failed: %v", err)
+	}
+	link := map[string]any{"type": "string", "format": "uri"}
+	fields := map[string]any{
+		"headline": map[string]any{"type": "string"}, "visible": map[string]any{"type": "boolean"}, "link": link,
+		"tags":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "x-formgen": map[string]any{"widget": "chips"}},
+		"story": map[string]any{"type": "string", "x-formgen": map[string]any{"widget": "rich-text"}},
+	}
+	required := []any{"headline", "visible", "link", "tags", "story"}
+	html, err := blockLibraryRenderFunc(context.Background(), validator)(blockLibraryRenderInput{Slug: "hero", Schema: map[string]any{
+		"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "required": append([]any{"rows"}, required...),
+		"properties": map[string]any{
+			"headline": fields["headline"], "visible": fields["visible"], "link": link, "tags": fields["tags"], "story": fields["story"],
+			"rows": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": required, "properties": fields}},
+		},
+	}})
+	if err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	for _, place := range []string{"", "rows[0]."} {
+		for name, want := range map[string]bool{"headline": true, "visible": false, "link": true, "tags": false, "story": false} {
+			control := attributesWithForTest(t, html, "name", place+name)
+			_, required := control["required"]
+			if control["id"] == "" || required != want || control["type"] == "url" {
+				t.Errorf("expected required=%v and no check of the address for %s%s, got %v", want, place, name, control)
+			}
+		}
+	}
+}
+
 func TestBlockDefinitionsFromLibrary_NilRenderChild(t *testing.T) {
 	content := NewInMemoryContentService()
 	seedBlockDefinitions(t, content)

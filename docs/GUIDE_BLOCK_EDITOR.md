@@ -251,8 +251,9 @@ In server-rendered go-formgen output this is usually placed directly on the
 The block editor uses the HTML5 Drag and Drop API for desktop browsers:
 
 - **Drag Handle**: Click and drag the "Drag" handle on each block.
-- **Header Drag**: When `dragFromHeader: true`, drag from anywhere on the block header.
-- **Drop Indicator**: A visual indicator shows where the block will be placed.
+- **Header Drag**: When `dragFromHeader: true`, drag from anywhere on the block header except its buttons.
+- **Fields**: The fields of a block do not start a drag, so their text can be selected with the mouse.
+- **Drop Indicator**: A line shows where the block will be placed. There is none where the block is already.
 - **Animations**: Smooth FLIP animations when blocks are reordered.
 
 ### Mobile Touch Support
@@ -280,7 +281,8 @@ When `enableCrossEditor: true`, blocks can be dragged between separate block edi
 </div>
 ```
 
-Block data is transferred via the `application/x-block` MIME type.
+The other editor gets a copy, and the original stays in its own list. Block data is
+transferred via the `application/x-block` MIME type.
 
 ### Drag Visual States
 
@@ -359,6 +361,9 @@ Or per-template:
 - An error badge appears in the block header showing error count.
 - Individual fields display error messages below them.
 - Required fields get `data-block-required="true"` and a visual asterisk when the field has an associated label.
+- The browser checks the fields of all blocks before it submits the form, for example whether a required text is filled in. A collapsed block opens if the browser refuses one of its fields.
+- A stored value never stops the form, also if the browser would not accept it from a person, such as `/uploads/a.pdf` in an `<input type="url">`.
+- In blocks of the library, required switches may be off, required lists may be empty, and addresses may leave out their host.
 
 ### Validation UI Classes
 
@@ -528,7 +533,8 @@ initBlockEditors(document.querySelector('#my-form'));
 const root = document.querySelector('[data-block-editor]');
 if (!root) throw new Error('block editor root not found');
 
-// Add a dynamic template before initialization.
+// Add a dynamic template before initialization. Its html has fields, but no <form>:
+// a block belongs to the form around its editor.
 registerBlockTemplate(root, {
   type: 'cta',
   label: 'Call to Action',
@@ -565,9 +571,8 @@ Each rendered block has this structure:
 <div data-block-item="true"
      data-block-type="text"
      data-block-schema="text@v1.0.0"
-     data-block-valid="true"
-     draggable="true">
-    <div data-block-header="true" tabindex="0" role="button">
+     data-block-valid="true">
+    <div data-block-header="true" tabindex="0" role="button" draggable="true">
         <!-- Icon, label, type badge -->
         <!-- Action buttons: Up, Down, Collapse, Remove, Drag -->
     </div>
@@ -585,8 +590,10 @@ Block fields are renamed during synchronization using
 and used for JSON serialization. Content forms read the blocks from the JSON of the
 hidden output field and ignore the values of these fields.
 
-`draggable="true"` is present only when sorting is enabled. `data-block-collapsed`
-is set when a block is initially collapsed or after the user toggles collapse.
+`draggable="true"` is present only when dragging is enabled. With
+`dragFromHeader: false`, the "Drag" handle has it instead of the header.
+`data-block-collapsed` is set when a block is initially collapsed or after the user
+toggles collapse.
 
 ### Output Format
 
@@ -612,6 +619,11 @@ JSON editor fields are written as JSON values. A field that has not been changed
 keeps its stored value, for example an object or a number in a text field. This
 also applies to lists. A changed row keeps the keys that it does not show, such as
 an `id`.
+
+A number that somebody types is text in this JSON, for example `"columns": "3"`.
+Content forms store it as a number if the block definition says `number` or
+`integer`, and leave out an emptied one. They keep text that is no number. A handler
+of your own has to do the same.
 
 A block whose type has no template shows a note instead of fields and is saved as
 it is. In any other block, a key that the template does not have stays as it is

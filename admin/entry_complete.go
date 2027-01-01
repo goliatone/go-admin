@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/goliatone/go-admin/internal/primitives"
@@ -333,6 +334,7 @@ func (c entryCompleter) jsonObject(object formgenmodel.Field, sent, stored map[s
 	for _, field := range c.nested(object) {
 		old, had := stored[field.Name]
 		if c.view == entryBlockEditor {
+			readNumbers(out, field)
 			if c.hiddenInBlock(out, field, old, had, slices.Contains(removed, any(field.Name))) {
 				continue
 			}
@@ -369,6 +371,43 @@ func (c entryCompleter) hiddenInBlock(out map[string]any, field formgenmodel.Fie
 		out[field.Name] = removedValue(field)
 	}
 	return true
+}
+
+// readNumbers turns what somebody has typed into the number fields of a block into
+// numbers. The editor of blocks sends it as text. An emptied field has no number.
+func readNumbers(block map[string]any, field formgenmodel.Field) {
+	sent, ok := block[field.Name]
+	if !ok || sent == nil {
+		return
+	}
+	if block[field.Name] = withNumbers(field, sent); block[field.Name] == nil {
+		delete(block, field.Name)
+	}
+}
+
+func withNumbers(field formgenmodel.Field, sent any) any {
+	if entries, ok := sent.([]any); ok && field.Items != nil {
+		out := make([]any, 0, len(entries))
+		for _, entry := range entries {
+			if number := withNumbers(*field.Items, entry); number != nil || entry == nil {
+				out = append(out, number)
+			}
+		}
+		return out
+	}
+	text, ok := sent.(string)
+	isWhole := field.Type == formgenmodel.FieldTypeInteger
+	if !ok || !isWhole && field.Type != formgenmodel.FieldTypeNumber {
+		return sent
+	}
+	if text = strings.TrimSpace(text); text == "" {
+		return nil
+	}
+	number, err := strconv.ParseFloat(text, 64)
+	if err != nil || !inputNumber.MatchString(text) || isWhole && math.Abs(number) >= 1<<53 {
+		return sent // As a number, it would not be what somebody has typed.
+	}
+	return number
 }
 
 // otherJSONKeys puts back the keys that no field describes if they are secret, and

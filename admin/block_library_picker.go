@@ -244,12 +244,13 @@ func (v *FormgenSchemaValidator) renderBlockTemplate(ctx context.Context, schema
 		NormalizeOptions: normalizeOptions,
 		Renderer:         v.renderer,
 		RenderOptions: formgenrender.RenderOptions{
+			// A block is part of the form around its editor. A form of its own would take
+			// the fields away from that one, and Enter would send it instead.
+			RenderMode: formgenrender.RenderModeFields,
 			ChromeClasses: &formgenrender.ChromeClasses{
-				Form:     "space-y-6",
 				Header:   "space-y-1",
 				Section:  "space-y-4",
 				Fieldset: "space-y-4",
-				Actions:  "hidden",
 				Grid:     "grid gap-6",
 			},
 		},
@@ -259,7 +260,36 @@ func (v *FormgenSchemaValidator) renderBlockTemplate(ctx context.Context, schema
 	if err != nil {
 		return "", err
 	}
-	return string(html), nil
+	// go-formgen has a class for the space between sections only for whole forms.
+	const fields = `data-formgen-render-mode="fields"`
+	return strings.Replace(string(html), fields, fields+` class="space-y-6"`, 1), nil
+}
+
+// acceptBlockValues keeps browsers from refusing what a block definition allows: a
+// required switch that is off, a required list without entries, and an address
+// without its host. They also must not ask for what nobody can fill in, because the
+// library does not start the editor for rich text or menus that load their entries.
+func acceptBlockValues(fields []model.Field) {
+	for i := range fields {
+		field := &fields[i]
+		switch control := formgenControl(*field); {
+		case field.Sensitive:
+			// A secret that is required cannot be removed.
+		case field.Type == model.FieldTypeBoolean, field.Type == model.FieldTypeArray, field.Relationship != nil,
+			control == components.NameWysiwyg, control == "rich-text", control == "rich_text":
+			field.Required = false
+		}
+		if field.UIHints["inputType"] == "url" {
+			field.UIHints["inputType"] = "text"
+		}
+		acceptBlockValues(field.Nested)
+		acceptBlockValues(field.OneOf)
+		if field.Items != nil {
+			entry := []model.Field{*field.Items}
+			acceptBlockValues(entry)
+			field.Items = &entry[0]
+		}
+	}
 }
 
 // blockLibraryRenderFunc builds a renderChild closure that uses the

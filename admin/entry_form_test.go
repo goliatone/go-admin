@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	cms "github.com/goliatone/go-cms"
 	formgenrender "github.com/goliatone/go-formgen/pkg/render"
 )
 
@@ -466,6 +467,104 @@ func TestFormsCompleteTheirBlocks(t *testing.T) {
 				t.Errorf("expected %s, got %s", jsonTextForTest(t, test.want), jsonTextForTest(t, got["blocks"]))
 			}
 		})
+	}
+}
+
+// The editor of blocks sends whatever somebody types as text.
+func TestFormsReadTheNumbersOfTheirBlocks(t *testing.T) {
+	whole, number := map[string]any{"type": "integer"}, map[string]any{"type": "number"}
+	list := func(items map[string]any) map[string]any { return map[string]any{"type": "array", "items": items} }
+	properties := map[string]any{
+		"columns": whole, "price": number, "pin": secretFieldForTest(whole), "size": map[string]any{"type": "integer", "enum": []any{1, 2}},
+		"points": list(number), "layout": objectForTest(map[string]any{"width": number}), "rows": list(objectForTest(map[string]any{"count": whole})),
+		"zip": map[string]any{"type": "string", "x-formgen": map[string]any{"inputType": "number"}}, "title": map[string]any{"type": "string"},
+	}
+	inline := maps.Clone(properties)
+	inline["_type"] = map[string]any{"type": "string", "const": "card"}
+	form := newEntryFormForTest(false, map[string]any{
+		"blocks":  map[string]any{"type": "array", "x-formgen": map[string]any{"widget": "block"}, "items": map[string]any{"oneOf": []any{objectForTest(inline)}}},
+		"library": map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "x-formgen": map[string]any{"component.name": "block-library-picker"}},
+	})
+	content := NewInMemoryContentService()
+	if _, err := content.CreateBlockDefinition(context.Background(), CMSBlockDefinition{ID: "card", Slug: "card", Type: "card", Status: "active", Schema: objectForTest(properties)}); err != nil {
+		t.Fatalf("create block: %v", err)
+	}
+	form.admin.contentSvc = content
+	stored := map[string]any{"_type": "card", "columns": 3.0, "price": 1.25, "pin": 1234.0, "title": "15"}
+	for name, test := range map[string]struct{ sent, want map[string]any }{
+		"untouched": {nil, nil},
+		"typed":     {map[string]any{"columns": "15", "price": "1.50", "pin": "42", "size": "2"}, map[string]any{"columns": 15.0, "price": 1.5, "pin": 42.0, "size": 2.0}},
+		"emptied":   {map[string]any{"columns": "", "price": " ", "size": "", "pin": ""}, map[string]any{"columns": nil, "price": nil}},
+		"inside": {
+			map[string]any{"points": []any{"1", "", 2.5, "3"}, "layout": map[string]any{"width": "9"}, "rows": []any{map[string]any{"count": "7"}, map[string]any{"count": ""}}},
+			map[string]any{"points": []any{1.0, 2.5, 3.0}, "layout": map[string]any{"width": 9.0}, "rows": []any{map[string]any{"count": 7.0}, map[string]any{}}},
+		},
+		"no numbers": {map[string]any{"columns": "9007199254740993", "price": "about 5", "zip": "0123"}, map[string]any{"columns": "9007199254740993", "price": "about 5", "zip": "0123"}},
+	} {
+		for _, field := range []string{"blocks", "library"} {
+			t.Run(name+" "+field, func(t *testing.T) {
+				entry := map[string]any{field: []any{stored}}
+				var blocks []any
+				if err := json.Unmarshal([]byte(submittedByForm(t, form.open(t, entry, nil)).Get(field)), &blocks); err != nil {
+					t.Fatalf("read blocks: %v", err)
+				}
+				maps.Copy(mustAs[map[string]any](blocks[0]), test.sent)
+				want := maps.Clone(stored)
+				maps.Copy(want, test.want)
+				maps.DeleteFunc(want, func(_ string, value any) bool { return value == nil })
+				got, changed := form.save(t, entry, map[string]any{field: blocks})
+				if len(changed) > 0 || !reflect.DeepEqual(got[field], []any{want}) {
+					t.Errorf("expected %#v, got %#v, changed by others: %v", want, got[field], changed)
+				}
+			})
+		}
+	}
+}
+
+// The CMS refuses text where a block definition has a number.
+func TestTheCMSTakesTheNumbersOfBlocks(t *testing.T) {
+	module, err := cms.New(cms.DefaultConfig())
+	if err != nil {
+		t.Fatalf("new cms module: %v", err)
+	}
+	container := NewGoCMSContainerAdapter(module)
+	ctx, content, text := t.Context(), container.ContentService(), map[string]any{"type": "string"}
+	card := objectForTest(map[string]any{"title": text, "columns": map[string]any{"type": "integer"}, "price": map[string]any{"type": "number"}})
+	if _, err = content.CreateBlockDefinition(ctx, CMSBlockDefinition{ID: "card", Name: "Card", Slug: "card", Type: "card", Status: "active", Schema: card}); err != nil {
+		t.Fatalf("create block: %v", err)
+	}
+	form := newEntryFormForTest(false, map[string]any{
+		"title":  text,
+		"blocks": map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "x-formgen": map[string]any{"component.name": "block-library-picker"}},
+	})
+	form.admin.contentSvc = content
+	kind, err := container.ContentTypeService().CreateContentType(ctx, CMSContentType{Name: "Page", Slug: "page", Status: "active", Schema: form.schema})
+	if err != nil {
+		t.Fatalf("create content type: %v", err)
+	}
+	pages := NewCMSContentTypeEntryRepository(content, *kind)
+	block := func(more map[string]any) map[string]any {
+		block := map[string]any{"_type": "card", "title": "A"}
+		maps.Copy(block, more)
+		return block
+	}
+	page, err := pages.Create(ctx, map[string]any{"title": "T", "slug": "t", "locale": "en", "status": "draft", "blocks": []any{block(map[string]any{"columns": 3, "price": 2.5}), block(nil)}})
+	if err != nil {
+		t.Fatalf("create page: %v", err)
+	}
+	id, typed := toString(page["id"]), map[string]any{"blocks": []any{block(map[string]any{"columns": "15", "price": ""}), block(map[string]any{"price": "1.50"})}}
+	if _, err = pages.Update(ctx, id, typed); err == nil {
+		t.Error("expected the CMS to refuse text, which makes this test useful")
+	}
+	saved, _ := form.save(t, page, typed)
+	if _, err = pages.Update(ctx, id, map[string]any{"blocks": saved["blocks"]}); err != nil {
+		t.Fatalf("update page: %v", err)
+	}
+	if page, err = pages.Get(ctx, id); err != nil {
+		t.Fatalf("get page: %v", err)
+	}
+	if got, want := jsonLine(page["blocks"]), jsonLine([]any{block(map[string]any{"columns": 15}), block(map[string]any{"price": 1.5})}); got != want {
+		t.Errorf("expected %s, got %s", want, got)
 	}
 }
 
