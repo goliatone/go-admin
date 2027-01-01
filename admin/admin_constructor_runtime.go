@@ -269,6 +269,9 @@ func newAdminFromConstructorState(state adminConstructorState, deps Dependencies
 
 func initializeConstructedAdmin(adm *Admin, state adminConstructorState, deps Dependencies) error {
 	adm.RegisterDoctorChecks(defaultDoctorChecks()...)
+	if featureEnabled(adm.featureGate, FeatureCMS) && !hasPreviewSecret(adm.config.PreviewSecret) {
+		adm.loggerFor("admin.preview").Warn("Config.PreviewSecret is not set: preview links end with a restart and work on one instance only")
+	}
 	if err := registerCoreRPCEndpoints(state.rpcServer, adm); err != nil {
 		return err
 	}

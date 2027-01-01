@@ -876,6 +876,15 @@ func cmsWiringDoctorCheck() DoctorCheck {
 					Hint:      "Attach widget service if dashboard widgets are expected",
 				})
 			}
+			if !hasPreviewSecret(adm.config.PreviewSecret) {
+				findings = append(findings, DoctorFinding{
+					Severity:  DoctorSeverityWarn,
+					Component: "preview",
+					Code:      "cms.preview_secret.missing",
+					Message:   "Preview links have no secret of their own",
+					Hint:      "Set Config.PreviewSecret to the same random text on every instance. Until then links end with a restart",
+				})
+			}
 			return DoctorCheckOutput{
 				Findings: findings,
 				Metadata: map[string]any{

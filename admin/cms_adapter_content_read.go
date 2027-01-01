@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -311,7 +312,7 @@ func (r goCMSContentReadBoundary) fetchAdminContent(ctx context.Context, id, loc
 		IncludeBlocks:            true,
 	})
 	if err != nil {
-		return nil, err
+		return nil, normalizeContentAdapterError(err)
 	}
 	if record == nil {
 		return nil, ErrNotFound
@@ -329,7 +330,7 @@ func (r goCMSContentReadBoundary) fetchStoredContent(ctx context.Context, id, lo
 	}
 	record, err := a.content.Get(ctx, uid, cmscontent.WithTranslations(), cmscontent.WithDerivedFields())
 	if err != nil {
-		return nil, err
+		return nil, normalizeContentAdapterError(err)
 	}
 	if record == nil {
 		return nil, ErrNotFound
@@ -337,6 +338,21 @@ func (r goCMSContentReadBoundary) fetchStoredContent(ctx context.Context, id, lo
 	rec := a.convertContent(ctx, reflect.ValueOf(record), locale)
 	r.finalizeFetchedContent(ctx, &rec, allowLegacy)
 	return &rec, nil
+}
+
+// normalizeContentAdapterError reports a missing entry with ErrNotFound, like the
+// storage in memory. go-cms keeps its error type internal, so the text has to do.
+func normalizeContentAdapterError(err error) error {
+	if errors.Is(err, cmscontent.ErrContentIDRequired) {
+		return ErrNotFound
+	}
+	for current := err; current != nil; current = errors.Unwrap(current) {
+		message := current.Error()
+		if strings.HasPrefix(message, `content "`) && strings.HasSuffix(message, " not found") {
+			return ErrNotFound
+		}
+	}
+	return err
 }
 
 func (r goCMSContentReadBoundary) finalizeFetchedContent(ctx context.Context, content *CMSContent, allowLegacy bool) {

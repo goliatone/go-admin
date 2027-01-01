@@ -442,9 +442,11 @@ entries, the path is resolved from record fields in this order:
 - nested `data.path` or `data.preview_url`
 - `slug` as a fallback
 
-Preview requires `Config.PreviewSecret` and a configured preview service. Site
-delivery must validate the `preview_token` query parameter before showing draft
-content. Repositories should return the record fields needed to build the
+The route needs the panel's `View` permission and an entry that exists in the
+panel. Panels with an editorial binding issue no links. Set `Config.PreviewSecret`
+to the same random text on every instance, otherwise links end with a restart.
+Site delivery must validate the `preview_token` query parameter before showing
+draft content. Repositories should return the record fields needed to build the
 preview path on edit/detail payloads.
 
 Subresource route:

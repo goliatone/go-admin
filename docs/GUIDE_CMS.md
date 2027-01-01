@@ -386,9 +386,21 @@ Both formats carry:
 ### Usage
 
 1. **Generate**: Call `adm.Preview().Generate(entity, id, duration)` or `GenerateJWT(...)`.
-2. **Admin URL**: `/admin/api/panels/:panel/:id/preview?format=jwt` (or `?token_type=jwt`) returns a JWT token.
+2. **Admin URL**: `/admin/api/panels/:panel/:id/preview?format=jwt` (or `?token_type=jwt`) returns a JWT token. The entry has to exist in that panel, and the person needs the panel's `View` permission. Panels with an editorial binding issue no links.
 3. **Public URL**: `/api/v1/preview/<token>` (or `/admin/api/preview/<token>`) resolves the content. The admin preview route is always registered when preview is enabled, even if `EnablePublicAPI` is false.
 4. **Validate**: The public API or site handler calls `Validate(token)` to retrieve content regardless of status.
+
+### Preview Secret
+
+`Config.PreviewSecret` signs the links. Set it to a long random text, for example
+the output of `openssl rand -hex 32`, and give every instance of a host the same
+one. Whoever knows the secret can make a link to any entry, so keep it out of the
+repository and use a different one per environment.
+
+Without a secret, links are signed with a random one that is kept in memory only.
+They end when the process does, and other instances refuse them. Hosts with the
+CMS feature then log a warning at start, and the doctor check `admin.cms.wiring`
+reports `cms.preview_secret.missing`.
 
 ---
 
@@ -529,8 +541,15 @@ Preview and draft access can be enabled with query flags on the management API:
 | ------ | -------------------------------------------- | -------------------------------------- |
 | GET    | `/admin/api/panels/:panel/:id/preview`              | Generate preview token (`?format=jwt`) |
 | GET    | `/admin/api/preview/:token`                  | Resolve preview token                  |
+| GET    | `/admin/api/content-tree`                    | Page tree                              |
+| GET    | `/admin/api/content/:id/blocks`              | Blocks of a content entry              |
 | POST   | `/admin/api/panels/:panel/actions/request_approval` | Submit for review                      |
 | POST   | `/admin/api/panels/:panel/actions/approve`          | Approve and publish                    |
+
+The page tree and the blocks of an entry need a sign-in and the `View` permission
+of the panel that manages the content type. Without such a panel, the panel
+`content` decides, and without either the answer is 404. Panels with an editorial
+binding refuse both.
 
 ### Admin UI Routes (Content Entry UI + Aliases)
 
@@ -743,7 +762,7 @@ Key configuration fields in `admin.Config`:
 | ----------------- | ----------------------------------------------- | -------------------------------- |
 | `DefaultLocale`   | Default language code.                          | `en`                             |
 | `EnablePublicAPI` | Whether to mount `/api/v1` routes.              | `false`                          |
-| `PreviewSecret`   | Secret key for signing HMAC/JWT preview tokens. | `admin-preview-secret-change-me` |
+| `PreviewSecret`   | Secret key for signing HMAC/JWT preview tokens. | none, see [Preview Secret](#preview-secret) |
 
 ### Site runtime content channel scoping (`quickstart/site`)
 
@@ -892,7 +911,7 @@ Routing compatibility note:
 
 1. **Use `LabelKey` for Fields** — Always provide a `LabelKey` in panel field definitions to enable automatic i18n translation.
 2. **Define Clear Workflows** — Register workflows for all localizable content and for `block_definitions` when using the block library.
-3. **Secure the Preview Secret** — Use a strong, environment-specific `PreviewSecret` in production.
+3. **Set the Preview Secret** — Use a strong, environment-specific `PreviewSecret`, the same on every instance.
 4. **Leverage Menu Locations** — Assign menus to locations (e.g., `main-nav`) rather than hardcoding slugs in the frontend.
 5. **Handle Content Errors** — Use `writeError` helpers to return standard CMS error responses (e.g., `ErrNotFound`).
 

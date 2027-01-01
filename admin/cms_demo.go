@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"github.com/goliatone/go-admin/internal/primitives"
 	uiplacement "github.com/goliatone/go-admin/ui/placement"
 	"net/url"
@@ -385,31 +386,101 @@ func (a *Admin) registerCMSRoutesFromService() {
 	}
 	a.cmsRoutesRegistered = true
 	a.registerContentNavigationOverrideRoute()
+	routes := a.ProtectedRouter()
 	// Page tree endpoint
-	contentTreePath := adminAPIRoutePath(a, "cms.content_tree")
-	a.router.Get(contentTreePath, func(c router.Context) error {
-		locale := c.Query("locale")
-		records, _ := a.contentSvc.Pages(a.ctx(), locale) //nolint:errcheck // legacy best-effort call intentionally does not affect the primary result.
-		tree := buildPageTree(records)
-		return writeJSON(c, tree)
-	})
-
+	routes.Get(adminAPIRoutePath(a, "cms.content_tree"), a.handleContentTree)
 	// Content blocks endpoint for block editor
-	contentBlocksPath := adminAPIRoutePath(a, "cms.content.blocks")
-	a.router.Get(contentBlocksPath, func(c router.Context) error {
-		id := c.Param("id", "")
-		if id == "" {
-			return writeError(c, validationDomainError("missing id", map[string]any{
-				"field": "id",
-			}))
+	routes.Get(adminAPIRoutePath(a, "cms.content.blocks"), a.handleContentBlocks)
+}
+
+// handleContentTree lists the pages for people who may see them in their panel.
+func (a *Admin) handleContentTree(c router.Context) error {
+	locale := c.Query("locale")
+	ctx := a.adminContextFromRequest(c, locale)
+	panel, err := a.contentReadPanel(ctx.Context, CMSPageContentTypeSlug, CMSPagePolicyEntity, "content_tree")
+	if err != nil {
+		return writeError(c, err)
+	}
+	if err = requirePermissionWithAuthorizer(panel.authorizer, ctx.Context, panel.permissions.View, panel.name); err != nil {
+		return writeError(c, err)
+	}
+	records, err := a.contentSvc.Pages(ctx.Context, locale)
+	if err != nil {
+		return writeError(c, err)
+	}
+	return writeJSON(c, buildPageTree(records))
+}
+
+// handleContentBlocks returns the blocks of an entry to people who may read it.
+func (a *Admin) handleContentBlocks(c router.Context) error {
+	id := strings.TrimSpace(c.Param("id", ""))
+	if id == "" {
+		return writeError(c, validationDomainError("missing id", map[string]any{
+			"field": "id",
+		}))
+	}
+	locale := c.Query("locale")
+	ctx := a.adminContextFromRequest(c, locale)
+	if err := a.requireContentRead(ctx, id); err != nil {
+		return writeError(c, err)
+	}
+	blocks, err := a.contentSvc.BlocksForContent(ctx.Context, id, locale)
+	if err != nil {
+		return writeError(c, err)
+	}
+	return writeJSON(c, map[string]any{"blocks": blocks})
+}
+
+// requireContentRead asks the panel of an entry's content type, which knows the
+// needed permission, whether the person may read the entry in any language. In
+// memory a page and another entry can share an id, and then both have to agree.
+func (a *Admin) requireContentRead(ctx AdminContext, id string) error {
+	ctx.Context = WithLocaleFallback(ctx.Context, true)
+	content, err := a.contentSvc.Content(ctx.Context, id, "")
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	page, err := a.contentSvc.Page(ctx.Context, id, "")
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if content == nil && page == nil {
+		return ErrNotFound
+	}
+	if page != nil {
+		if err = a.requireContentPanelRead(ctx, id, CMSPageContentTypeSlug, CMSPagePolicyEntity, "content_tree", "content"); err != nil {
+			return err
 		}
-		locale := c.Query("locale")
-		blocks, err := a.contentSvc.BlocksForContent(a.ctx(), id, locale)
+	}
+	if content == nil || page != nil && IsCMSPageContentRecord(content.ContentType, content.ContentTypeSlug) {
+		return nil
+	}
+	return a.requireContentPanelRead(ctx, id, primitives.FirstNonEmptyRaw(content.ContentTypeSlug, content.ContentType), "content")
+}
+
+func (a *Admin) requireContentPanelRead(ctx AdminContext, id string, typeKeys ...string) error {
+	panel, err := a.contentReadPanel(ctx.Context, typeKeys...)
+	if err != nil {
+		return err
+	}
+	_, err = panel.Get(ctx, id)
+	return err
+}
+
+// contentReadPanel returns the first registered panel for these content types.
+// A panel with an editorial binding has its own way to read entries.
+func (a *Admin) contentReadPanel(ctx context.Context, typeKeys ...string) (*Panel, error) {
+	for _, typeKey := range typeKeys {
+		_, panel, err := a.resolveContentNavigationPanel(ctx, typeKey)
 		if err != nil {
-			return writeError(c, err)
+			continue
 		}
-		return writeJSON(c, map[string]any{"blocks": blocks})
-	})
+		if panel.HasEditorialBinding() {
+			return nil, ErrForbidden
+		}
+		return panel, nil
+	}
+	return nil, notFoundDomainError("content panel not found", map[string]any{"type": typeKeys[0]})
 }
 
 // buildPageTree converts a flat page slice into a nested tree, preserving locale data.

@@ -175,6 +175,14 @@ func (p *panelBinding) Preview(c router.Context, locale, id string) (map[string]
 	if p.admin.preview == nil {
 		return nil, FeatureDisabledError{Feature: "preview"}
 	}
+	// Whoever has the link can open the entry, so only people who may read it in
+	// this panel get one.
+	if _, err := p.panel.Get(p.admin.adminContextFromRequest(c, locale), id); err != nil {
+		return nil, err
+	}
+	if p.panel.HasEditorialBinding() {
+		return nil, ErrForbidden
+	}
 	format := strings.ToLower(strings.TrimSpace(c.Query("format")))
 	if format == "" {
 		format = strings.ToLower(strings.TrimSpace(c.Query("token_type")))

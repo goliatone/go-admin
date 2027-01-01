@@ -2,6 +2,7 @@ package admin
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -9,8 +10,17 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
+
+// publishedPreviewSecret used to sign the preview links of every host without a
+// secret of its own. Anybody can read it, so it counts as no secret.
+const publishedPreviewSecret = "admin-preview-secret-change-me"
+
+// temporaryPreviewSecret signs the preview links of hosts without a secret of
+// their own. All preview services of a process share it until the process ends.
+var temporaryPreviewSecret = sync.OnceValue(rand.Text)
 
 // PreviewToken carries metadata for content preview.
 type PreviewToken struct {
@@ -24,11 +34,20 @@ type PreviewService struct {
 	secret []byte
 }
 
-// NewPreviewService creates a new preview service.
+// NewPreviewService creates a new preview service. Without a secret it signs with
+// a random one: its links end with the process, and other instances refuse them.
 func NewPreviewService(secret string) *PreviewService {
+	if !hasPreviewSecret(secret) {
+		secret = temporaryPreviewSecret()
+	}
 	return &PreviewService{
 		secret: []byte(secret),
 	}
+}
+
+func hasPreviewSecret(secret string) bool {
+	secret = strings.TrimSpace(secret)
+	return secret != "" && secret != publishedPreviewSecret
 }
 
 // ContentPreviewPathOptions controls how preview URLs are inferred from content
@@ -236,7 +255,7 @@ func (s *PreviewService) Validate(tokenString string) (*PreviewToken, error) {
 	payloadEncoded := parts[0]
 	signature := parts[1]
 
-	if s.sign(payloadEncoded) != signature {
+	if !hmac.Equal([]byte(s.sign(payloadEncoded)), []byte(signature)) {
 		return nil, validationDomainError("invalid signature", map[string]any{"component": "preview_token"})
 	}
 
@@ -262,7 +281,7 @@ func (s *PreviewService) validateJWT(parts []string) (*PreviewToken, error) {
 		return nil, validationDomainError("invalid token format", map[string]any{"component": "preview_token"})
 	}
 	unsigned := parts[0] + "." + parts[1]
-	if s.signJWT(unsigned) != parts[2] {
+	if !hmac.Equal([]byte(s.signJWT(unsigned)), []byte(parts[2])) {
 		return nil, validationDomainError("invalid signature", map[string]any{"component": "preview_token"})
 	}
 

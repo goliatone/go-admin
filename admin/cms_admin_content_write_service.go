@@ -320,6 +320,9 @@ func (s goCMSAdminContentWriteService) UpdateForContentType(ctx context.Context,
 	if s.content == nil {
 		return nil, ErrNotFound
 	}
+	if err := s.requireContentType(ctx, contentType, id); err != nil {
+		return nil, err
+	}
 	if record == nil {
 		record = map[string]any{}
 	}
@@ -342,6 +345,26 @@ func (s goCMSAdminContentWriteService) UpdateForContentType(ctx context.Context,
 		updated = applyContentEntryNavigationReadContract(updated, navigationPolicy)
 	}
 	return updated, nil
+}
+
+// requireContentType refuses an entry of another content type like a read does.
+// Unlike a read it accepts an entry without a family id, because a save may add it.
+func (s goCMSAdminContentWriteService) requireContentType(ctx context.Context, contentType CMSContentType, id string) error {
+	keys := contentTypeMembershipKeys(contentType)
+	if len(keys) == 0 {
+		return nil
+	}
+	existing, err := s.content.Content(ctx, id, "")
+	if err != nil {
+		return err
+	}
+	if existing == nil || !contentTypeRecordMatches(map[string]any{
+		"content_type":      existing.ContentType,
+		"content_type_slug": existing.ContentTypeSlug,
+	}, keys) {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s goCMSAdminContentWriteService) DeleteForContentType(ctx context.Context, contentType CMSContentType, id string) error {

@@ -79,7 +79,7 @@ type Config struct {
 	// after go-theme selection. Use reserved keys like "logo", "icon", and "favicon".
 	ThemeAssets            map[string]string        `json:"theme_assets,omitempty"`
 	ThemeAssetPrefix       string                   `json:"theme_asset_prefix"`
-	PreviewSecret          string                   `json:"preview_secret"`
+	PreviewSecret          string                   `json:"preview_secret"` // Signs preview links. Without it they end with the process.
 	PreviewURLAllowedHosts []string                 `json:"preview_url_allowed_hosts,omitempty"`
 	CMSConfig              any                      `json:"cms_config"`
 	CMS                    CMSOptions               `json:"cms"`
