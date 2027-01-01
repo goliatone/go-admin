@@ -3563,6 +3563,10 @@ func WithFamilyIDs(ids ...string) CMSContentListOption {
 	return core.WithFamilyIDs(ids...)
 }
 
+func WithFormgenJSONValues() orchestrator.Option {
+	return core.WithFormgenJSONValues()
+}
+
 func WithIconSecurityPolicy(policy IconSecurityPolicy) IconServiceOption {
 	return core.WithIconSecurityPolicy(policy)
 }

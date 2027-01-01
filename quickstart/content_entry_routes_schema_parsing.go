@@ -206,6 +206,36 @@ func parseJSONValue(raw string) (any, bool) {
 	return decoded, true
 }
 
+// keepStoredJSON stores an object or a list again where a field for text, such as
+// a schema, already had one. The form shows and submits it as JSON text.
+func keepStoredJSON(record, stored, schema map[string]any) {
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return
+	}
+	for name, raw := range properties {
+		property, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch submitted := record[name].(type) {
+		case map[string]any:
+			if object, ok := stored[name].(map[string]any); ok {
+				keepStoredJSON(submitted, object, property)
+			}
+		case string:
+			if parsed, ok := parseJSONValue(submitted); ok && isJSONObjectOrList(parsed) && isJSONObjectOrList(stored[name]) {
+				record[name] = parsed
+			}
+		}
+	}
+}
+
+func isJSONObjectOrList(value any) bool {
+	text, err := json.Marshal(value)
+	return err == nil && (text[0] == '{' || text[0] == '[')
+}
+
 func parseBoolValue(raw string) bool {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "0", "false", "off", "no":

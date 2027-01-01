@@ -407,8 +407,8 @@ func TestContentEntryRoutesPersistAndReopenMediaPickerValues(t *testing.T) {
 	}
 }
 
-// Opening an entry and saving it untouched leaves its lists as they are.
-func TestContentEntryFormsKeepListsOfPanelFields(t *testing.T) {
+// Opening an entry and saving it untouched leaves its lists and objects as they are.
+func TestContentEntryFormsKeepListsAndObjectsOfPanelFields(t *testing.T) {
 	cfg := admin.Config{
 		BasePath:      "/admin",
 		DefaultLocale: "en",
@@ -429,6 +429,10 @@ func TestContentEntryFormsKeepListsOfPanelFields(t *testing.T) {
 		admin.Field{Name: "pictures", Label: "Pictures", Type: "media-gallery"},
 		admin.Field{Name: "sections", Label: "Sections", Type: "block-library-picker"},
 		admin.Field{Name: "tags", Label: "Tags", Type: "array"},
+		admin.Field{Name: "settings", Label: "Settings", Type: "json"},
+		admin.Field{Name: "origin", Label: "Origin", Type: "object"},
+		admin.Field{Name: "contract", Label: "Contract", Type: "jsonschema"},
+		admin.Field{Name: "example", Label: "Example", Type: "jsonschema"},
 	)); err != nil {
 		t.Fatalf("register panel: %v", err)
 	}
@@ -472,37 +476,62 @@ func TestContentEntryFormsKeepListsOfPanelFields(t *testing.T) {
 	}
 
 	save(handler.createForPanel, "", open(handler.newForPanel, ""))
-	lists := map[string][]any{
-		"pictures": {"/media/b.jpg", "/media/a.jpg"},
-		"sections": {map[string]any{"_type": "hero", "title": "Q & A"}},
-		"tags":     {"news", map[string]any{"name": "sport"}},
+	entry := func() map[string]any {
+		return map[string]any{
+			"title":    "Summer",
+			"pictures": []any{"/media/b.jpg", "/media/a.jpg"},
+			"sections": []any{map[string]any{"_type": "hero", "title": "Q & A"}},
+			"tags":     []any{"news", map[string]any{"name": "sport"}},
+			"settings": map[string]any{"wide": true, "sizes": []any{1.5, "XL"}, "a.b": map[string]any{"html": "<b>"}},
+			"origin":   map[string]any{"source": "import"},
+			"contract": map[string]any{"type": "object", "required": []any{"title"}},
+			"example":  `{"type": "object"}`,
+		}
 	}
-	entry := map[string]any{"title": "Summer"}
-	for name, list := range lists {
-		entry[name] = list
-	}
-	if _, err = repo.Create(context.Background(), entry); err != nil {
+	if _, err = repo.Create(context.Background(), entry()); err != nil {
 		t.Fatalf("seed album: %v", err)
 	}
 	save(handler.updateForPanel, "2", open(handler.editForPanel, "2"))
 
-	for id, title := range map[string]string{"1": "", "2": "Summer"} {
+	object, list := map[string]any{}, []any{}
+	empty := map[string]any{"title": "", "pictures": list, "sections": list, "tags": list, "settings": object, "origin": object, "contract": "", "example": ""}
+	for id, want := range map[string]map[string]any{"1": empty, "2": entry()} {
 		saved, getErr := repo.Get(context.Background(), id)
 		if getErr != nil {
 			t.Fatalf("get album %s: %v", id, getErr)
 		}
-		if saved["title"] != title {
-			t.Errorf("album %s: expected title %q, got %v", id, title, saved["title"])
-		}
-		for name, list := range lists {
-			want := []any{}
-			if id == "2" {
-				want = list
-			}
-			if !reflect.DeepEqual(saved[name], want) {
-				t.Errorf("album %s: expected %s %#v, got %#v", id, name, want, saved[name])
+		for name, value := range want {
+			if !reflect.DeepEqual(saved[name], value) {
+				t.Errorf("album %s: expected %s %#v, got %#v", id, name, value, saved[name])
 			}
 		}
+	}
+}
+
+func TestKeepStoredJSONFollowsTheSchema(t *testing.T) {
+	text := map[string]any{"type": "string"}
+	schema := map[string]any{"properties": map[string]any{
+		"seo":  map[string]any{"type": "object", "properties": map[string]any{"data": text, "note": text}},
+		"list": text,
+		"free": map[string]any{"type": "object"},
+	}}
+	stored := map[string]any{
+		"seo":  map[string]any{"data": map[string]any{"a": 1}, "note": "text"},
+		"list": []string{"a"},
+		"free": map[string]any{"example": map[string]any{"a": 1}},
+	}
+	record := map[string]any{
+		"seo":  map[string]any{"data": `{"a": 2}`, "note": `{"a": 2}`},
+		"list": "no JSON",
+		"free": map[string]any{"example": `{"a": 2}`},
+	}
+	want := map[string]any{
+		"seo":  map[string]any{"data": map[string]any{"a": float64(2)}, "note": `{"a": 2}`},
+		"list": "no JSON",
+		"free": map[string]any{"example": `{"a": 2}`},
+	}
+	if keepStoredJSON(record, stored, schema); !reflect.DeepEqual(record, want) {
+		t.Errorf("expected record %#v, got %#v", want, record)
 	}
 }
 

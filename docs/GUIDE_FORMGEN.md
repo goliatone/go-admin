@@ -108,6 +108,12 @@ List fields open in an editor for the whole list:
 
 Arrays in `FormSchema(...)` without `items` open the same way. Arrays with any other widget, with a component, or with a relationship must declare their `items`; go-formgen rejects the form otherwise.
 
+Fields that hold an object open with the stored object:
+
+- `json`, `object`, and schema objects without `properties` -\> the JSON editor.
+- Schema objects with `properties` -\> one field per property.
+- Text fields, such as `jsonschema`, show a stored object or list as JSON text.
+
 Forms label each field with its `title`. An explicit `x-formgen.label` or a label from the UI schema takes precedence. Without any of them, go-formgen builds the label from the name of the field.
 
 If `Permissions.Create` is set and the panel uses canonical UI routes, the builder must have a renderable form schema. For custom-owned pages, set `WithUIRouteMode(admin.PanelUIRouteModeCustom)` and register the HTML routes yourself.
@@ -321,6 +327,8 @@ formgen, err := quickstart.NewFormGenerator(
 
 Use `WithComponentRegistryMergeDefaults(...)` when you want custom components plus built-ins. Use `WithComponentRegistry(...)` only when replacing the default registry entirely.
 
+A form generator built directly with go-formgen needs the option `admin.WithFormgenJSONValues()`. Without it, JSON fields open empty, and saving the form empties the stored objects. `quickstart.NewFormGenerator(...)` and the generators of go-admin include it.
+
 Internal go-admin form generators also register components directly:
 
 - `admin.NewRoleFormGenerator(...)` registers `permission-matrix`.
@@ -465,6 +473,8 @@ Current admin-owned formgen components:
 
 Each component has a server descriptor that registers the renderer and required assets. If a component renders as a generic field, verify that the registry used by the active form generator includes the component name referenced in schema or UI schema.
 
+A custom component for an object without `properties` receives the stored object as JSON text. A custom component for a list of objects receives the objects themselves.
+
 ## Content Type Forms
 
 Dynamic CMS panels are built from content type records:
@@ -496,6 +506,7 @@ Request handling:
 - Single submitted values for array fields are parsed as arrays.
 - Missing boolean fields are set to `false`.
 - Nested field paths are written into nested maps.
+- A text field that already stores an object or a list stores submitted JSON as an object or a list again. Any other text stays text.
 - Invalid browser form payloads return an `INVALID_FORM` validation error.
 
 Custom widgets must submit values compatible with the schema type. If a widget posts serialized JSON for arrays or objects, normalize it before persistence or inside the repository/service layer.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/goliatone/go-admin/admin"
 	formgen "github.com/goliatone/go-formgen"
 	formgenmodel "github.com/goliatone/go-formgen/pkg/model"
 	formgenopenapi "github.com/goliatone/go-formgen/pkg/openapi"
@@ -126,6 +127,7 @@ func NewFormGenerator(openapiFS fs.FS, templatesFS fs.FS, opts ...FormGeneratorO
 		formgenorchestrator.WithModelBuilder(formgenmodel.NewBuilder()),
 		formgenorchestrator.WithRegistry(registry),
 		formgenorchestrator.WithDefaultRenderer(vanillaRenderer.Name()),
+		admin.WithFormgenJSONValues(),
 	}
 	if uiSchemaFS != nil {
 		orchestratorOpts = append(orchestratorOpts, formgenorchestrator.WithUISchemaFS(uiSchemaFS))

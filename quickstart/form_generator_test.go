@@ -3,6 +3,7 @@ package quickstart
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/goliatone/go-formgen/pkg/model"
 	formgenopenapi "github.com/goliatone/go-formgen/pkg/openapi"
 	formgenorchestrator "github.com/goliatone/go-formgen/pkg/orchestrator"
+	"github.com/goliatone/go-formgen/pkg/render"
 	"github.com/goliatone/go-formgen/pkg/renderers/vanilla/components"
 )
 
@@ -114,6 +116,28 @@ func TestNewFormGeneratorReplaceComponentRegistry(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `component "input" not registered`) {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestNewFormGeneratorShowsStoredObjects(t *testing.T) {
+	description := "                description:\n                  type: string\n"
+	document := strings.Replace(formGeneratorOpenAPI, description, description+"                metadata:\n                  type: object\n", 1)
+	openapiFS := fstest.MapFS{"openapi.yaml": {Data: []byte(document)}, "uischema/fields.yaml": {Data: []byte("operations: {}\n")}}
+	formgen, err := NewFormGenerator(openapiFS, nil)
+	if err != nil {
+		t.Fatalf("new form generator: %v", err)
+	}
+	output, err := formgen.Generate(context.Background(), formgenorchestrator.Request{
+		Source:        formgenopenapi.SourceFromFS("openapi.yaml"),
+		OperationID:   "createWidget",
+		RenderOptions: render.RenderOptions{Values: map[string]any{"metadata": map[string]any{"team": "A & B"}}},
+	})
+	if err != nil {
+		t.Fatalf("generate form: %v", err)
+	}
+	var got map[string]any
+	if sent := submittedByForm(t, string(output)).Get("metadata"); json.Unmarshal([]byte(sent), &got) != nil || got["team"] != "A & B" {
+		t.Fatalf("expected the form to show the stored metadata, got %q", sent)
 	}
 }
 

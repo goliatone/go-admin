@@ -1252,6 +1252,7 @@ func NewFormgenSchemaValidatorWithAPIBase(basePath, apiBase string) (*FormgenSch
 		formgenorchestrator.WithRegistry(registry),
 		formgenorchestrator.WithDefaultRenderer(renderer.Name()),
 		formgenorchestrator.WithSchemaTransformer(jsonEditorHybridTransformer()),
+		WithFormgenJSONValues(),
 	)
 	return &FormgenSchemaValidator{orchestrator: orch, renderer: renderer.Name()}, nil
 }

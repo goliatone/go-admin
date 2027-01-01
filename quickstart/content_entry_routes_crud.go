@@ -209,6 +209,9 @@ func (h *contentEntryHandlers) updateForPanelWithCanonicalTarget(c router.Contex
 	if err != nil {
 		return err
 	}
+	if !isJSONRequest(c) {
+		keepStoredJSON(record, contentEntryValues(existingRecord), schema)
+	}
 	routes := newContentEntryRoutes(h.cfg.BasePath, contentTypeSlug(contentType, panelName), adminCtx.Channel)
 	if handled, actionErr := runEditorialAction(c, panel, adminCtx, routes, id, record); handled {
 		return actionErr

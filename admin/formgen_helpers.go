@@ -62,6 +62,7 @@ func newFormGenerator(openapiFS fs.FS, templatesFS fs.FS, componentRegistry *com
 		formgenorchestrator.WithModelBuilder(formgenmodel.NewBuilder()),
 		formgenorchestrator.WithRegistry(registry),
 		formgenorchestrator.WithDefaultRenderer(vanillaRenderer.Name()),
+		WithFormgenJSONValues(),
 	}
 	if uiSchemaFS != nil {
 		orchestratorOpts = append(orchestratorOpts, formgenorchestrator.WithUISchemaFS(uiSchemaFS))
