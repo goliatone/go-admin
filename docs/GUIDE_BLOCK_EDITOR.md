@@ -157,14 +157,14 @@ Internal Content Type Builder form generators already register the block editor 
 When using the `block` go-formgen component, `admin/block_editor.go` derives
 templates from `model.Field.Nested`. It also supports array item definitions via
 `field.Items.Nested` when candidates contain a `_type` discriminator or a
-`UIHints["blockType"]` value.
+`UIHints["blockType"]` value, and the blocks that `items.oneOf` describes.
 
 For each block definition:
 
 - Type comes from `UIHints["blockType"]`, `UIHints["type"]`, `Metadata["block.type"]`, nested `_type`, or the field name.
 - Label comes from the field label, then `UIHints["label"]` when present.
-- Icon comes from `UIHints["icon"]`.
-- Initial collapsed state comes from `UIHints["collapsed"]`.
+- Icon comes from `UIHints["icon"]`, then `Metadata["icon"]`.
+- Initial collapsed state comes from `UIHints["collapsed"]`, then `Metadata["collapsed"]`.
 - Schema version comes from metadata keys such as `schema_version`, `schema.version`, `schemaVersion`, or nested `_schema`.
 
 The server template emits `data-block-template`, `data-block-type`, `data-block-label`,
@@ -172,6 +172,30 @@ The server template emits `data-block-template`, `data-block-type`, `data-block-
 not currently emit `data-block-required-fields`; required validation must be passed
 through `data-component-config.requiredFields` or manually-authored template
 attributes.
+
+### Block Lists in a JSON Schema
+
+Content forms open an array with the widget `block` in the editor that fits its
+`items`:
+
+| `items` of the array | Editor |
+| -------------------- | ------ |
+| `oneOf` with the fields of each block | Block editor with these blocks |
+| `oneOf` with nothing but the `_type` of each block | Block library picker, limited to these types |
+| An object with nothing but `_type` and `_schema`, as the Content Type Builder writes it | Block library picker with the whole library |
+
+The picker takes `sortable`, `allowedBlocks`, and `deniedBlocks` from the
+`x-formgen` object of the array and its highest number of blocks from `maxItems`.
+`x-formgen["component.config"]` takes precedence. A component that the array names
+itself is never replaced.
+
+### Lists Inside a Block
+
+A list in a block shows one row per entry, with buttons to add and remove rows.
+
+- Galleries, relationships, and other lists with a component or widget of their own keep their control.
+- A list of blocks inside a block shows one JSON object per row. It has no block editor of its own.
+- A read-only or disabled list shows its JSON and cannot be changed.
 
 ---
 
@@ -487,6 +511,7 @@ Initialize block editors manually:
 
 ```javascript
 import {
+  addEditorBlock,
   initBlockEditor,
   initBlockEditors,
   markRequiredFields,
@@ -516,6 +541,9 @@ registerBlockTemplate(root, {
 // Initialize one root, including data-block-init="manual" roots.
 initBlockEditor(root);
 
+// Add an empty block to an initialized editor.
+addEditorBlock(root, 'cta');
+
 // Advanced: re-read live template elements after direct DOM edits.
 // This does not rebuild the add-select options.
 refreshBlockTemplateRegistry(root);
@@ -526,8 +554,8 @@ if (blockBody) markRequiredFields(blockBody, ['title', 'url']);
 ```
 
 `initBlockEditors()` automatically scans `[data-component="block"]` and
-`[data-block-editor]`, but skips roots with `data-block-init="manual"` or
-`data-block-library-picker="true"`.
+`[data-block-editor]`, but skips initialized editors and roots with
+`data-block-init="manual"` or `data-block-library-picker="true"`.
 
 ### Block Item Structure
 
@@ -546,15 +574,16 @@ Each rendered block has this structure:
     <div data-block-body="true">
         <!-- Block fields from template -->
     </div>
-    <input type="hidden" name="_type" value="text" data-block-type-input="true" data-block-ignore="true">
-    <input type="hidden" name="_schema" value="text@v1.0.0" data-block-schema-input="true" data-block-ignore="true">
+    <input type="hidden" name="_type" value="text" disabled data-block-type-input="true" data-block-ignore="true">
+    <input type="hidden" name="_schema" value="text@v1.0.0" disabled data-block-schema-input="true" data-block-ignore="true">
 </div>
 ```
 
 Block fields are renamed during synchronization using
 `data-block-field`/output input `name` as the base, for example
 `blocks[0][title]`. The original field name is retained in `data-block-field-name`
-and used for JSON serialization.
+and used for JSON serialization. Content forms read the blocks from the JSON of the
+hidden output field and ignore the values of these fields.
 
 `draggable="true"` is present only when sorting is enabled. `data-block-collapsed`
 is set when a block is initially collapsed or after the user toggles collapse.
@@ -580,7 +609,12 @@ The hidden output field contains JSON:
 ```
 
 JSON editor fields are written as JSON values. A field that has not been changed
-keeps its stored value, for example an object or a number in a text field.
+keeps its stored value, for example an object or a number in a text field. This
+also applies to lists. A changed row keeps the keys that it does not show, such as
+an `id`.
+
+A block whose type has no template shows a note instead of fields and is saved as
+it is. In any other block, a key that the template does not have is not saved.
 
 ---
 

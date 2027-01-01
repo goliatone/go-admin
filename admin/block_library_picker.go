@@ -203,6 +203,9 @@ func deriveBlockRequiredFields(schema map[string]any) []string {
 // Template API Endpoints
 // ---------------------------------------------------------------------------
 
+// blockTemplateContextKey tells the field transformer that a form is a block.
+type blockTemplateContextKey struct{}
+
 // renderBlockTemplate generates HTML for a single block definition schema
 // using the formgen orchestrator. The schema should already have unsupported
 // keywords stripped. overlay (if non-nil) is applied via NormalizeOptions.
@@ -252,7 +255,7 @@ func (v *FormgenSchemaValidator) renderBlockTemplate(ctx context.Context, schema
 		},
 	}
 
-	html, err := v.orchestrator.Generate(ctx, request)
+	html, err := v.orchestrator.Generate(context.WithValue(ctx, blockTemplateContextKey{}, true), request)
 	if err != nil {
 		return "", err
 	}

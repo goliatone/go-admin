@@ -108,9 +108,11 @@ List fields open in an editor for the whole list:
 
 Arrays in `FormSchema(...)` without `items` open the same way. Arrays with any other widget, with a component, or with a relationship must declare their `items`; go-formgen rejects the form otherwise.
 
+Arrays with `items` and the widget `block` open in the block editor or the block picker. See [Block Lists in a JSON Schema](GUIDE_BLOCK_EDITOR.md#block-lists-in-a-json-schema).
+
 Fields that hold an object open with the stored object:
 
-- `json`, `object`, and schema objects without `properties` -\> the JSON editor.
+- `json`, `object`, and schema objects without `properties` -\> the JSON editor. This includes such objects as entries of a list.
 - Schema objects with `properties` -\> one field per property.
 - Text fields, such as `jsonschema`, show a stored object or list as JSON text.
 

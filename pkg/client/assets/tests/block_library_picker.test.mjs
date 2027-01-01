@@ -284,6 +284,88 @@ test('lazy-loaded blocks participate in validation after template refresh', asyn
   assert.ok(errorBadge, 'error badge should appear for empty required field');
 });
 
+const isList = (url) => url.includes('/panels/block_definitions');
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test('picker keeps the stored blocks when their templates cannot be loaded', async () => {
+  const blocks = [{ _type: 'hero', _schema: 'hero@v1.0.0', title: 'Hello' }];
+  const stored = JSON.stringify(blocks);
+  mockFetch([{ match: isList, body: { items: metadataItems } }]);
+  const doc = setupEditor(pickerMarkup({ outputValue: stored })).window.document;
+  await initBlockLibraryPickers(doc);
+
+  const root = doc.querySelector('[data-block-library-picker]');
+  assert.ok(root.querySelector('[data-picker-load-error]'));
+  assert.ok(root.querySelector('[data-block-empty]').classList.contains('hidden'));
+  assert.equal(root.querySelector('[data-picker-add-btn]'), null);
+  assert.equal(root.querySelector('[data-block-output]').value, stored);
+
+  mockFetch([
+    { match: isList, body: { items: metadataItems } },
+    { match: (url) => url.includes('/templates?slugs=hero'), body: { items: [heroTemplate] } },
+  ]);
+  click(root.querySelector('[data-picker-retry]'));
+  await settle();
+  assert.equal(root.querySelector('[data-picker-load-error]'), null);
+  assert.equal(root.querySelectorAll('[data-block-item]').length, 1);
+  assert.deepEqual(getOutputPayload(doc), blocks);
+});
+
+test('picker keeps blocks that the library does not know', async () => {
+  const blocks = [{ _type: 'gone', text: 'Hello' }, { _type: 'hero', _schema: 'hero@v1.0.0', title: 'Hello' }];
+  mockFetch([
+    { match: isList, body: { items: metadataItems } },
+    { match: (url) => url.includes('/templates?slugs=gone%2Chero'), body: { items: [heroTemplate] } },
+  ]);
+  const doc = setupEditor(pickerMarkup({ outputValue: JSON.stringify(blocks), maxBlocks: 2 })).window.document;
+  await initBlockLibraryPickers(doc);
+  assert.deepEqual(getOutputPayload(doc), blocks);
+  assert.ok(doc.querySelector('[data-picker-add-btn]').disabled);
+});
+
+test('picker adds a block with everything that stored blocks have', async () => {
+  const html = `
+    <input id="fg-title" name="title" />
+    <div>
+      <div data-formgen-array-items="true" data-formgen-array-name="points">
+        <template data-formgen-array-prototype="true">
+          <div data-formgen-array-item="true" data-formgen-array-path="points[0]">
+            <input name="points[0]" disabled data-formgen-prototype-disabled="true" />
+          </div>
+        </template>
+      </div>
+      <button type="button" data-formgen-array-action="add">Add entry</button>
+    </div>`;
+  const calls = mockFetch([
+    { match: isList, body: { items: metadataItems } },
+    { match: (url) => url.includes('/templates/hero'), body: { items: [{ ...heroTemplate, html }] } },
+  ]);
+  const doc = setupEditor(pickerMarkup()).window.document;
+  await initBlockLibraryPickers(doc);
+  for (let i = 0; i < 2; i += 1) {
+    click(doc.querySelector('[data-picker-item="hero"]'));
+    await settle();
+  }
+  assert.equal(calls.filter((url) => url.includes('/templates/hero')).length, 1);
+
+  const second = doc.querySelectorAll('[data-block-item]')[1];
+  assert.notEqual(second.querySelector('input').id, doc.querySelector('[data-block-item] input').id);
+  click(second.querySelector('[data-formgen-array-action="add"]'));
+  const point = second.querySelector('[data-block-field-name="points[0]"]');
+  point.value = 'first';
+  point.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const empty = { _type: 'hero', _schema: 'hero@v1.0.0', title: '' };
+  assert.deepEqual(getOutputPayload(doc), [empty, { ...empty, points: ['first'] }]);
+});
+
+test('picker does not offer denied blocks', async () => {
+  mockFetch([{ match: isList, body: { items: [...metadataItems, { slug: 'rich-text', name: 'Rich text', status: 'active' }] } }]);
+  const doc = setupEditor(pickerMarkup({ config: { deniedBlocks: ['text', 'rich_text'] } })).window.document;
+  await initBlockLibraryPickers(doc);
+  const offered = Array.from(doc.querySelectorAll('[data-picker-item]')).map((card) => card.dataset.pickerItem);
+  assert.deepEqual(offered, ['hero']);
+});
+
 test('picker dropdown shows block types from metadata', async () => {
   mockFetch([
     {

@@ -36,7 +36,7 @@
         "debug/toolbar-bootstrap": { "rawBytes": 58368, "gzipBytes": 19456 },
         "entry-navigation/index": { "rawBytes": 21504, "gzipBytes": 9216 },
         "feature-flags/index": { "rawBytes": 46080, "gzipBytes": 13312 },
-        "formgen/block_editor": { "rawBytes": 37888, "gzipBytes": 11264 },
+        "formgen/block_editor": { "rawBytes": 41984, "gzipBytes": 12288 },
         "formgen/block_library_picker": { "rawBytes": 68608, "gzipBytes": 20480 },
         "formgen/file_uploader": { "rawBytes": 14336, "gzipBytes": 6144 },
         "formgen/permission_matrix": { "rawBytes": 4096, "gzipBytes": 2048 },

@@ -6,10 +6,11 @@ import { parseJSONArray, parseJSONValue } from '../shared/json-parse.js';
 import { readHTTPJSON } from '../shared/transport/http-client.js';
 
 import {
+  addEditorBlock,
   initBlockEditor,
+  isSameBlockType,
   registerBlockTemplate,
   refreshBlockTemplateRegistry,
-  markRequiredFields,
 } from './block_editor';
 
 const logger = createLogger("BlockLibraryPicker");
@@ -37,6 +38,7 @@ type BlockEditorConfig = {
 export type BlockLibraryPickerConfig = BlockEditorConfig & {
   apiBase?: string;
   allowedBlocks?: string[];
+  deniedBlocks?: string[];
   maxBlocks?: number;
   groupByCategory?: boolean;
   searchable?: boolean;
@@ -81,17 +83,6 @@ function parsePickerConfig(raw: string | null): BlockLibraryPickerConfig {
 function parseJSONAttr<T>(value: string | null | undefined, fallback: T): T {
   return parseJSONValue<T>(value, fallback);
 }
-
-function blockSlugAliases(value: string): string[] {
-  const slug = value.trim().toLowerCase();
-  if (!slug) return [];
-  return Array.from(new Set([
-    slug,
-    slug.replace(/-/g, '_'),
-    slug.replace(/_/g, '-'),
-  ]));
-}
-
 
 type PickerAPIBase = {
   listBase: string;
@@ -164,6 +155,8 @@ function renderPickerLoadError(root: HTMLElement, message: string): void {
     initPicker(root);
   });
   root.prepend(node);
+  // The page cannot tell whether there are blocks.
+  root.querySelector('[data-block-empty]')?.classList.add('hidden');
 }
 
 async function fetchJSON<T>(url: string): Promise<T> {
@@ -247,141 +240,6 @@ function registerFromResponse(root: HTMLElement, tmpl: BlockTemplateResponse): v
     html: tmpl.html,
   });
   refreshBlockTemplateRegistry(root);
-}
-
-// =============================================================================
-// Block Item DOM Creation (for lazy-loaded templates)
-// =============================================================================
-
-function resolveTemplateSchemaVersion(tmpl: BlockTemplateResponse, pattern?: string): string {
-  const raw = typeof tmpl.schema_version === 'string' ? tmpl.schema_version.trim() : '';
-  if (raw) return raw;
-  if (pattern) return pattern.replace('{type}', tmpl.slug);
-  return `${tmpl.slug}@v1.0.0`;
-}
-
-function createBlockItemDOM(
-  tmpl: BlockTemplateResponse,
-  sortable: boolean,
-  schemaVersionPattern?: string,
-): HTMLElement {
-  const wrapper = document.createElement('div');
-  wrapper.className = 'border border-gray-200 rounded-lg bg-white shadow-sm dark:bg-slate-900 dark:border-gray-700';
-  wrapper.setAttribute('data-block-item', 'true');
-  wrapper.dataset.blockType = tmpl.slug;
-  if (sortable) wrapper.setAttribute('draggable', 'true');
-
-  // Header
-  const header = document.createElement('div');
-  header.className = 'flex flex-wrap items-center justify-between gap-2 p-3 border-b border-gray-200 dark:border-gray-700';
-  header.setAttribute('data-block-header', 'true');
-
-  const titleWrap = document.createElement('div');
-  titleWrap.className = 'flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white';
-
-  const icon = document.createElement('span');
-  icon.className = 'inline-flex items-center justify-center h-6 min-w-[1.5rem] px-2 text-xs font-semibold uppercase rounded-full bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-200';
-  icon.textContent = tmpl.icon || tmpl.label.slice(0, 1).toUpperCase();
-
-  const label = document.createElement('span');
-  label.textContent = tmpl.label;
-
-  const typeBadge = document.createElement('span');
-  typeBadge.className = 'text-xs text-gray-500 dark:text-gray-400';
-  typeBadge.textContent = tmpl.slug;
-
-  // Schema version badge (Phase 7.1)
-  const schemaVersion = resolveTemplateSchemaVersion(tmpl, schemaVersionPattern);
-  const schemaBadge = document.createElement('span');
-  schemaBadge.className = 'block-schema-badge inline-flex items-center text-xs font-mono text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded dark:bg-blue-900/20 dark:text-blue-400';
-  schemaBadge.textContent = schemaVersion;
-  schemaBadge.setAttribute('data-block-schema-badge', 'true');
-
-  titleWrap.appendChild(icon);
-  titleWrap.appendChild(label);
-  titleWrap.appendChild(typeBadge);
-  titleWrap.appendChild(schemaBadge);
-
-  const actions = document.createElement('div');
-  actions.className = 'flex items-center gap-2';
-
-  if (sortable) {
-    const moveUp = document.createElement('button');
-    moveUp.type = 'button';
-    moveUp.className = 'text-xs text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white';
-    moveUp.textContent = 'Up';
-    moveUp.setAttribute('data-block-move-up', 'true');
-    actions.appendChild(moveUp);
-
-    const moveDown = document.createElement('button');
-    moveDown.type = 'button';
-    moveDown.className = 'text-xs text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white';
-    moveDown.textContent = 'Down';
-    moveDown.setAttribute('data-block-move-down', 'true');
-    actions.appendChild(moveDown);
-  }
-
-  const collapseBtn = document.createElement('button');
-  collapseBtn.type = 'button';
-  collapseBtn.className = 'text-xs text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white';
-  collapseBtn.textContent = 'Collapse';
-  collapseBtn.setAttribute('data-block-collapse', 'true');
-  actions.appendChild(collapseBtn);
-
-  const removeBtn = document.createElement('button');
-  removeBtn.type = 'button';
-  removeBtn.className = 'text-xs text-red-600 hover:text-red-700';
-  removeBtn.textContent = 'Remove';
-  removeBtn.setAttribute('data-block-remove', 'true');
-  actions.appendChild(removeBtn);
-
-  if (sortable) {
-    const dragHandle = document.createElement('span');
-    dragHandle.className = 'text-xs text-gray-400 cursor-move';
-    dragHandle.textContent = 'Drag';
-    dragHandle.setAttribute('data-block-drag-handle', 'true');
-    actions.appendChild(dragHandle);
-  }
-
-  header.appendChild(titleWrap);
-  header.appendChild(actions);
-
-  // Body
-  const body = document.createElement('div');
-  body.className = 'p-4 space-y-4';
-  body.setAttribute('data-block-body', 'true');
-  body.innerHTML = tmpl.html;
-
-  // Mark required fields with visual indicators (Phase 7.2)
-  const requiredFields = tmpl.required_fields || [];
-  if (requiredFields.length > 0) {
-    markRequiredFields(body, requiredFields);
-  }
-
-  wrapper.appendChild(header);
-  wrapper.appendChild(body);
-
-  // Hidden _type field
-  const typeInput = document.createElement('input');
-  typeInput.type = 'hidden';
-  typeInput.name = '_type';
-  typeInput.value = tmpl.slug;
-  typeInput.readOnly = true;
-  typeInput.setAttribute('data-block-type-input', 'true');
-  typeInput.setAttribute('data-block-ignore', 'true');
-  wrapper.appendChild(typeInput);
-
-  // Hidden _schema field
-  wrapper.dataset.blockSchema = schemaVersion;
-  const schemaInput = document.createElement('input');
-  schemaInput.type = 'hidden';
-  schemaInput.name = '_schema';
-  schemaInput.value = schemaVersion;
-  schemaInput.setAttribute('data-block-schema-input', 'true');
-  schemaInput.setAttribute('data-block-ignore', 'true');
-  wrapper.appendChild(schemaInput);
-
-  return wrapper;
 }
 
 // =============================================================================
@@ -778,13 +636,12 @@ async function initPicker(root: HTMLElement): Promise<void> {
   }
 
   const allowedBlocks = parseJSONAttr<string[]>(root.dataset.allowedBlocks, config.allowedBlocks ?? []);
+  const deniedBlocks = config.deniedBlocks ?? [];
   const maxBlocks = parseInt(root.dataset.maxBlocks || '', 10) || config.maxBlocks || 0;
   const lazyLoad = config.lazyLoad !== false;
   const includeInactive = config.includeInactive === true;
-  const sortable = config.sortable ?? (root.dataset.blockSortable === 'true');
 
   const registeredSlugs = new Set<string>();
-  const templateCache = new Map<string, BlockTemplateResponse>();
 
   // -- 5.3.1: Fetch block definition metadata --
   let definitions: BlockDefinitionMeta[];
@@ -797,19 +654,11 @@ async function initPicker(root: HTMLElement): Promise<void> {
     return;
   }
 
-  // Filter by allowedBlocks
-  if (allowedBlocks.length > 0) {
-    const allowed = new Set<string>();
-    for (const slug of allowedBlocks) {
-      for (const alias of blockSlugAliases(slug)) allowed.add(alias);
-    }
-    definitions = definitions.filter((d) => {
-      for (const alias of blockSlugAliases(d.slug)) {
-        if (allowed.has(alias)) return true;
-      }
-      return false;
-    });
-  }
+  // Filter by allowedBlocks and deniedBlocks
+  const isListed = (slugs: string[], slug: string) => slugs.some((entry) => isSameBlockType(entry, slug));
+  definitions = definitions.filter(
+    (d) => (allowedBlocks.length === 0 || isListed(allowedBlocks, d.slug)) && !isListed(deniedBlocks, d.slug),
+  );
 
   // -- 5.3.2: Parse existing blocks from hidden input --
   const output = root.querySelector<HTMLInputElement>('input[data-block-output]');
@@ -831,10 +680,12 @@ async function initPicker(root: HTMLElement): Promise<void> {
       for (const tmpl of templates) {
         registerFromResponse(root, tmpl);
         registeredSlugs.add(tmpl.slug);
-        templateCache.set(tmpl.slug, tmpl);
       }
     } catch (err) {
       logger.error('block-library-picker: template fetch failed', err);
+      const message = err instanceof Error ? err.message : 'Failed to load blocks.';
+      renderPickerLoadError(root, `Failed to load blocks: ${message}`);
+      return;
     }
   }
 
@@ -849,7 +700,6 @@ async function initPicker(root: HTMLElement): Promise<void> {
         for (const tmpl of templates) {
           registerFromResponse(root, tmpl);
           registeredSlugs.add(tmpl.slug);
-          templateCache.set(tmpl.slug, tmpl);
         }
       } catch (err) {
         logger.error('block-library-picker: prefetch failed', err);
@@ -863,9 +713,6 @@ async function initPicker(root: HTMLElement): Promise<void> {
   // =========================================================================
   // 5.4  Picker UI — replaces hidden <select> with "+ Add Block" button
   // =========================================================================
-
-  const addSelect = root.querySelector<HTMLSelectElement>('[data-block-add-select]');
-  const addButton = root.querySelector<HTMLButtonElement>('[data-block-add]');
 
   // The template already hides the select/button wrapper (style="display:none").
 
@@ -935,49 +782,18 @@ async function initPicker(root: HTMLElement): Promise<void> {
       }
     }
 
-    // Check if block editor already knows this template (option exists in select)
-    const editorKnows =
-      addSelect instanceof HTMLSelectElement &&
-      Array.from(addSelect.options).some((o) => o.value === slug);
-
-    if (editorKnows) {
-      // Use the block editor's built-in add mechanism
-      addSelect!.value = slug;
-      addButton?.click();
-    } else {
-      // Lazy load: fetch template if not cached
-      let tmplResp = templateCache.get(slug);
-      if (!tmplResp) {
-        try {
-          const fetched = await fetchSingleTemplate(templatesBase, slug, includeInactive);
-          if (fetched) {
-            tmplResp = fetched;
-            registerFromResponse(root, tmplResp);
-            registeredSlugs.add(tmplResp.slug);
-            templateCache.set(tmplResp.slug, tmplResp);
-          }
-        } catch (err) {
-          logger.error(`block-library-picker: fetch template ${slug} failed`, err);
-          pickerPopover.close();
-          return;
-        }
-      }
-
-      if (!tmplResp) {
+    // Lazy load: fetch the template on first use
+    if (!registeredSlugs.has(slug)) {
+      const tmpl = await fetchSingleTemplate(templatesBase, slug, includeInactive);
+      if (!tmpl) {
         pickerPopover.close();
         return;
       }
-
-      // Create block item directly and append to the list
-      const blockList = root.querySelector<HTMLElement>('[data-block-list]');
-      if (blockList) {
-        const item = createBlockItemDOM(tmplResp, sortable, config.schemaVersionPattern);
-        blockList.appendChild(item);
-        // Trigger the block editor's sync by dispatching an input event
-        item.dispatchEvent(new Event('input', { bubbles: true }));
-      }
+      registerFromResponse(root, tmpl);
+      registeredSlugs.add(slug);
     }
 
+    addEditorBlock(root, slug);
     pickerPopover.close();
     checkMaxBlocks();
   }

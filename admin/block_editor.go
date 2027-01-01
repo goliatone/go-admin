@@ -3,9 +3,12 @@ package admin
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
+	"github.com/goliatone/go-admin/internal/primitives"
 	"github.com/goliatone/go-formgen/pkg/model"
 	"github.com/goliatone/go-formgen/pkg/renderers/vanilla/components"
 )
@@ -166,11 +169,7 @@ func blockDefinitionsFromField(field model.Field, renderChild func(any) (string,
 		return nil, nil
 	}
 
-	candidates := blockDefinitionCandidatesWithDiscriminator(field, false)
-	if len(candidates) == 0 && field.Items != nil {
-		candidates = blockDefinitionCandidatesWithDiscriminator(*field.Items, true)
-	}
-
+	candidates := blockDefinitionCandidates(field)
 	definitions := make([]blockDefinition, 0, len(candidates))
 	for _, candidate := range candidates {
 		blockType := blockTypeFromField(candidate)
@@ -188,15 +187,9 @@ func blockDefinitionsFromField(field model.Field, renderChild func(any) (string,
 			}
 		}
 
-		icon := ""
-		if candidate.UIHints != nil {
-			icon = strings.TrimSpace(candidate.UIHints["icon"])
-		}
-
-		collapsed := false
-		if candidate.UIHints != nil {
-			collapsed = parseHintBool(candidate.UIHints["collapsed"])
-		}
+		// go-formgen keeps the hints that it does not know itself as metadata.
+		icon := strings.TrimSpace(primitives.FirstNonEmptyRaw(candidate.UIHints["icon"], candidate.Metadata["icon"]))
+		collapsed := parseHintBool(primitives.FirstNonEmptyRaw(candidate.UIHints["collapsed"], candidate.Metadata["collapsed"]))
 
 		schemaVersion := blockSchemaVersionFromField(candidate)
 
@@ -216,6 +209,17 @@ func blockDefinitionsFromField(field model.Field, renderChild func(any) (string,
 	}
 
 	return definitions, nil
+}
+
+func blockDefinitionCandidates(field model.Field) []model.Field {
+	candidates := blockDefinitionCandidatesWithDiscriminator(field, false)
+	if len(candidates) > 0 || field.Items == nil {
+		return candidates
+	}
+	if candidates = blockDefinitionCandidatesWithDiscriminator(*field.Items, true); len(candidates) > 0 {
+		return candidates
+	}
+	return field.Items.OneOf
 }
 
 func blockDefinitionCandidatesWithDiscriminator(field model.Field, requireDiscriminator bool) []model.Field {
@@ -241,23 +245,171 @@ func blockDefinitionCandidatesWithDiscriminator(field model.Field, requireDiscri
 }
 
 func renderBlockFields(block model.Field, renderChild func(any) (string, error)) (string, error) {
-	var builder strings.Builder
-	if len(block.Nested) == 0 {
-		html, err := renderChild(block)
-		if err != nil {
-			return "", err
-		}
-		builder.WriteString(html)
-		return builder.String(), nil
+	fields := block.Nested
+	if len(fields) == 0 {
+		fields = []model.Field{block}
 	}
-	for _, nested := range block.Nested {
-		html, err := renderChild(nested)
+	var builder strings.Builder
+	for _, field := range nameBlockFields(blockRows(fields), "") {
+		html, err := renderChild(field)
 		if err != nil {
 			return "", err
 		}
 		builder.WriteString(html)
 	}
 	return builder.String(), nil
+}
+
+// nameBlockFields returns copies of the fields of a block with names inside the
+// block, such as "layout.align". go-formgen puts the name of the list in front.
+func nameBlockFields(fields []model.Field, parent string) []model.Field {
+	named := slices.Clone(fields)
+	for i := range named {
+		field := &named[i]
+		path := formgenFieldPath(parent, field.Name)
+		metadata := map[string]string{}
+		maps.Copy(metadata, field.Metadata)
+		metadata["control.name"], metadata["control.path"] = path, path
+		field.Metadata = metadata
+		field.Nested = nameBlockFields(field.Nested, path)
+	}
+	return named
+}
+
+// blockRows returns copies of the fields of a block. Their lists show one row per
+// entry, with buttons to add and remove rows, which the block editor handles.
+func blockRows(fields []model.Field) []model.Field {
+	prepared := slices.Clone(fields)
+	for i := range prepared {
+		field := &prepared[i]
+		field.Nested = blockRows(field.Nested)
+		if field.Type != model.FieldTypeArray || field.Items == nil {
+			continue
+		}
+		hints, metadata := map[string]string{"repeaterLabel": "entry"}, map[string]string{}
+		maps.Copy(hints, field.UIHints)
+		maps.Copy(metadata, field.Metadata)
+		hints["cardinality"], hints["removable"] = "many", "true"
+		// Markers for partial updates would become values of the block.
+		for _, key := range []string{"updateIntent", "update_intent", "updateIntent.enabled", "update_intent.enabled"} {
+			delete(hints, key)
+			delete(metadata, key)
+		}
+		entry := blockRows([]model.Field{*field.Items})[0]
+		if listsBlocks(*field) {
+			// The blocks inside a block open as JSON, without an editor of their own.
+			entry = model.Field{Name: entry.Name, Label: entry.Label, Type: model.FieldTypeObject, UIHints: map[string]string{"editorMode": "hybrid", "editorActiveView": "gui"}}
+			hints["component"] = components.NameArray
+		}
+		field.Items, field.UIHints, field.Metadata = &entry, hints, metadata
+		if lockedField(*field) && showsRows(*field) {
+			// Rows come with buttons that change the list.
+			hints["component"] = components.NameJSONEditor
+			if field.Default == nil {
+				field.Default = []any{}
+			}
+		}
+	}
+	return prepared
+}
+
+// listsBlocks reports whether a list asks for an editor of blocks.
+func listsBlocks(list model.Field) bool {
+	return slices.ContainsFunc([]string{formgenOwnComponent(list), formgenWidget(list)}, func(name string) bool {
+		return normalizeFieldTypeKey(name) == "block" || isBlockLibraryWidget(name)
+	})
+}
+
+// showsRows reports whether go-formgen shows the entries of a list one by one.
+func showsRows(list model.Field) bool {
+	component := formgenOwnComponent(list)
+	return component == components.NameArray || component == "" && formgenWidget(list) == "" && list.Relationship == nil
+}
+
+// lockedField reports whether nobody can change a field in its form.
+func lockedField(field model.Field) bool {
+	return field.Readonly || field.Disabled || slices.ContainsFunc([]string{"readonly", "disabled"}, func(key string) bool {
+		return parseHintBool(field.UIHints[key]) || parseHintBool(field.Metadata[key])
+	})
+}
+
+// openBlockLists connects every list of blocks with an editor that knows their
+// fields. go-formgen would open a plain list, and saving the form would empty
+// what is stored.
+func openBlockLists(fields []model.Field) {
+	for i := range fields {
+		field := &fields[i]
+		openBlockLists(field.Nested)
+		if field.Items == nil {
+			continue
+		}
+		openBlockLists(field.Items.Nested)
+		component := blockListComponent(*field)
+		if component == "" {
+			continue
+		}
+		metadata := map[string]string{"component.name": component}
+		maps.Copy(metadata, field.Metadata)
+		if config, err := json.Marshal(blockListConfig(*field)); err == nil {
+			metadata["component.config"] = string(config)
+		}
+		field.Metadata = metadata
+	}
+}
+
+// blockListComponent returns the block editor if the schema describes the blocks
+// of a list, the block picker if it has at most the names of blocks in the
+// library, and nothing for any other list.
+func blockListComponent(list model.Field) string {
+	if normalizeFieldTypeKey(formgenWidget(list)) != "block" || formgenOwnComponent(list) != "" {
+		return ""
+	}
+	blocks := blockDefinitionCandidates(list)
+	switch {
+	case slices.ContainsFunc(blocks, describesBlock):
+		return "block"
+	case len(blocks) > 0, len(list.Items.Nested) > 0 && !describesBlock(*list.Items):
+		return "block-library-picker"
+	default:
+		return ""
+	}
+}
+
+// blockListConfig returns what a list says about its blocks as the configuration
+// of an editor. The configuration that the list itself has comes first.
+func blockListConfig(list model.Field) map[string]any {
+	config := map[string]any{"includeInactive": true}
+	if allowed := list.Items.OneOf; len(allowed) > 0 {
+		names := make([]string, len(allowed))
+		for i := range allowed {
+			names[i] = blockTypeFromField(allowed[i])
+		}
+		config["allowedBlocks"] = names
+	}
+	hints := map[string]string{}
+	for _, key := range []string{"sortable", "allowedBlocks", "deniedBlocks"} {
+		hints[key] = list.Metadata[key]
+	}
+	for _, rule := range list.Validations {
+		if rule.Kind == model.ValidationRuleMaxItems {
+			hints["maxBlocks"] = rule.Params["value"]
+		}
+	}
+	for key, hint := range hints {
+		var value any
+		if json.Unmarshal([]byte(hint), &value) == nil {
+			config[key] = value
+		}
+	}
+	maps.Copy(config, ensureComponentConfigObject(map[string]any{"component.config": list.Metadata["component.config"]}))
+	return config
+}
+
+// describesBlock reports whether a schema has more of a block than its type.
+func describesBlock(block model.Field) bool {
+	return slices.ContainsFunc(block.Nested, func(field model.Field) bool {
+		return field.Name != "_type" && field.Name != "_schema"
+	})
 }
 
 func blockTypeFromField(field model.Field) string {

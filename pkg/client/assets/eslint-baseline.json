@@ -454,25 +454,25 @@
     },
     {
       "file": "src/formgen/block_editor.ts",
-      "line": 1553,
+      "line": 1111,
+      "column": 8,
+      "rule": "complexity"
+    },
+    {
+      "file": "src/formgen/block_editor.ts",
+      "line": 1763,
       "column": 44,
       "rule": "complexity"
     },
     {
       "file": "src/formgen/block_editor.ts",
-      "line": 695,
+      "line": 886,
       "column": 10,
       "rule": "@typescript-eslint/no-unused-vars"
     },
     {
-      "file": "src/formgen/block_editor.ts",
-      "line": 916,
-      "column": 8,
-      "rule": "complexity"
-    },
-    {
       "file": "src/formgen/block_library_picker.ts",
-      "line": 765,
+      "line": 623,
       "column": 1,
       "rule": "complexity"
     },

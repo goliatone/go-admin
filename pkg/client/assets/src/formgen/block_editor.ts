@@ -1,3 +1,4 @@
+import { deepCloneJSON } from '../shared/deep-clone.js';
 import { onReady } from '../shared/dom-ready.js';
 import { parseJSONArray, parseJSONValue } from '../shared/json-parse.js';
 
@@ -74,7 +75,21 @@ type BlockEditorElements = {
   emptyState?: HTMLElement;
 };
 
+type FieldElement = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
 const templateRegistry = new WeakMap<HTMLElement, Map<string, BlockTemplate>>();
+
+// Lets other scripts add a block to an editor that has started.
+const startedEditors = new WeakMap<HTMLElement, (type: string) => void>();
+
+// go-formgen renders a list in a block as rows, one per entry, and a prototype
+// for new ones. They are saved with their block, so this editor adds, fills and
+// reads them itself.
+const ROWS = '[data-formgen-array-items]';
+const ROW_NAMES = ['name', 'data-block-field-name', 'data-formgen-array-name', 'data-formgen-array-path'];
+
+// The second part covers the copies that go-formgen keeps of a relationship.
+const IGNORED_FIELDS = '[data-block-ignore], [data-relationship-hidden] *';
 
 function parseConfig(raw: string | null): BlockEditorConfig {
   const parsed = parseJSONValue<unknown>(raw, null);
@@ -189,10 +204,7 @@ function readArrayFieldValues(elements: Array<HTMLInputElement | HTMLSelectEleme
       values.push(...Array.from(element.selectedOptions).map((opt) => opt.value));
       return;
     }
-    if (element instanceof HTMLInputElement && element.type === 'hidden' && element.value.trim() === '') {
-      return;
-    }
-    values.push(element.value);
+    if (element.value.trim() !== '') values.push(element.value);
   });
   return values;
 }
@@ -238,54 +250,216 @@ function setFieldValue(element: HTMLInputElement | HTMLSelectElement | HTMLTextA
     });
     return;
   }
-  // A list with one control per entry keeps its plain text.
-  const asJSON = typeof value === 'object' && !isArrayFieldForCollection(element, element.name);
-  element.value = asJSON ? JSON.stringify(value, null, element instanceof HTMLTextAreaElement ? 2 : 0) : String(value);
+  element.value = typeof value === 'object'
+    ? JSON.stringify(value, null, element instanceof HTMLTextAreaElement ? 2 : 0)
+    : String(value);
   const preview = element.closest('[data-json-editor]')?.querySelector('[data-json-editor-preview]');
   if (preview) preview.textContent = element.value;
 }
 
-// Controls hold text. What a block has stored is kept next to what its controls
-// show for it, so an untouched field keeps its objects, lists and numbers.
-const storedFields = new WeakMap<HTMLElement, Map<string, { shown: string | undefined; value: any }>>();
+const ID_ATTRIBUTES = ['id', 'for', 'list', 'aria-labelledby', 'aria-describedby', 'aria-controls'];
+let copies = 0;
 
-function readBlockFields(item: HTMLElement): Map<string, any> {
-  const groups = new Map<string, Array<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>>();
-  item.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea').forEach((field) => {
-    if (field.dataset.blockIgnore === 'true' || field.hasAttribute('data-block-ignore')) return;
-    const key = field.getAttribute('data-block-field-name') || field.name || '';
-    if (!key) return;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(field);
+/** Copies the content of a template with ids of its own, so that each label finds the control next to it. */
+function copyTemplate(template: HTMLTemplateElement): DocumentFragment {
+  const copy = template.content.cloneNode(true) as DocumentFragment;
+  const elements = Array.from(copy.querySelectorAll('*')).filter((element) => element instanceof HTMLElement);
+  const ids = elements.map((element) => element.id).filter(Boolean);
+  copies += 1;
+  elements.forEach((element) => {
+    ID_ATTRIBUTES.forEach((name) => {
+      const value = element.getAttribute(name)?.split(' ');
+      if (value) element.setAttribute(name, value.map((id) => (ids.includes(id) ? `${id}--${copies}` : id)).join(' '));
+    });
+    // Keeps go-formgen's own script away from the rows.
+    if (element.matches(ROWS)) element.setAttribute('data-formgen-array-initialized', 'true');
   });
-  const values = new Map<string, any>();
-  groups.forEach((group, key) => {
-    const arrayField = group.some((field) => isArrayFieldForCollection(field, key));
-    values.set(key, arrayField ? readArrayFieldValues(group) : readFieldValue(group));
-  });
-  return values;
+  return copy;
 }
 
-function rememberStoredFields(item: HTMLElement, values: Record<string, any>): void {
-  const stored = new Map<string, { shown: string | undefined; value: any }>();
-  readBlockFields(item).forEach((shown, key) => {
-    const value = getByPath(values, key);
-    if (value !== undefined) stored.set(key, { shown: JSON.stringify(shown), value });
+function rowsOf(list: HTMLElement): HTMLElement[] {
+  return Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-formgen-array-item]'));
+}
+
+function addRow(list: HTMLElement): HTMLElement {
+  const prototype = list.querySelector<HTMLTemplateElement>(':scope > template')!;
+  const row = copyTemplate(prototype).firstElementChild as HTMLElement;
+  row.querySelectorAll<FieldElement>('[data-formgen-prototype-disabled]').forEach((field) => {
+    field.disabled = false;
+    const editor = field.closest('[data-json-editor-disabled]');
+    editor?.removeAttribute('data-json-editor-disabled');
+    editor?.querySelectorAll('button').forEach((button) => { button.disabled = false; });
   });
-  storedFields.set(item, stored);
+  renameRow(row, `${list.dataset.formgenArrayName}[${rowsOf(list).length}]`);
+  list.insertBefore(row, prototype);
+  return row;
+}
+
+function renameRow(row: HTMLElement, path: string): void {
+  const before = row.dataset.formgenArrayPath ?? '';
+  if (before === path) return;
+  [row, ...Array.from(row.querySelectorAll('*'))].forEach((element) => {
+    ROW_NAMES.forEach((attribute) => {
+      const name = element.getAttribute(attribute);
+      if (name?.startsWith(before)) element.setAttribute(attribute, path + name.slice(before.length));
+    });
+  });
+}
+
+/** Names the rows of a block after their position, outer lists first. */
+function numberRows(item: HTMLElement): void {
+  item.querySelectorAll<HTMLElement>(ROWS).forEach((list) => {
+    rowsOf(list).forEach((row, index) => renameRow(row, `${list.dataset.formgenArrayName}[${index}]`));
+  });
+}
+
+/** Adds or removes the row that a button stands for, and keeps the focus next to it. */
+function changeRows(button: HTMLElement): void {
+  if (button.dataset.formgenArrayAction === 'add') {
+    const list = button.parentElement?.querySelector<HTMLElement>(`:scope > ${ROWS}`);
+    if (list) addRow(list).querySelector<HTMLElement>('input, select, textarea')?.focus();
+    return;
+  }
+  const row = button.closest('[data-formgen-array-item]');
+  const add = row?.closest(ROWS)?.parentElement?.querySelector<HTMLElement>(':scope > [data-formgen-array-action="add"]');
+  row?.remove();
+  add?.focus();
+}
+
+/** Finds the fields and lists of a block or a row, without those in the rows of its lists. */
+function ownElements<T extends HTMLElement>(scope: HTMLElement, selector: string): T[] {
+  const list = scope.closest(ROWS);
+  return Array.from(scope.querySelectorAll<T>(selector)).filter((element) => element.parentElement?.closest(ROWS) === list);
+}
+
+/**
+ * Returns the name of a field in its block. go-formgen's image picker and uploader
+ * keep further files in inputs of their own, right after the one of the field.
+ */
+function fieldName(element: HTMLElement): string | null {
+  const picker = element.closest('[data-media-picker-hidden], [data-fg-uploader-hidden]')?.previousElementSibling;
+  const field = picker ?? element;
+  return field.getAttribute('data-block-field-name') || field.getAttribute('name');
+}
+
+/** Returns the path of a field or a list inside its block or row. It is empty where a row is the entry itself. */
+function pathInside(scope: HTMLElement, element: HTMLElement): string | undefined {
+  const row = scope.dataset.formgenArrayPath ?? '';
+  const name = element.dataset.formgenArrayName || fieldName(element);
+  return name?.startsWith(row) ? name.slice(row.length).replace(/^\./, '') : undefined;
+}
+
+/** Returns the fields of a block or a row by their path inside it. */
+function fieldGroups(scope: HTMLElement): Map<string, FieldElement[]> {
+  const groups = new Map<string, FieldElement[]>();
+  ownElements<FieldElement>(scope, 'input, select, textarea').forEach((field) => {
+    const path = field.matches(IGNORED_FIELDS) ? undefined : pathInside(scope, field);
+    if (path === undefined) return;
+    if (!groups.has(path)) groups.set(path, []);
+    groups.get(path)!.push(field);
+  });
+  return groups;
+}
+
+type FieldState = { shown: string | undefined; value: any };
+
+// Controls hold text. What a block or a row has stored is kept next to what its
+// controls show for it, so an untouched field keeps its objects, lists and numbers.
+const storedFields = new WeakMap<HTMLElement, Map<string, FieldState>>();
+
+/** Reads the fields of a block or a row: what they show, and the value to save for that. */
+function readFields(scope: HTMLElement): Map<string, FieldState> {
+  const stored = storedFields.get(scope);
+  const fields = new Map<string, FieldState>();
+  const add = (path: string, content: any, value: any) => {
+    const shown = JSON.stringify(content);
+    const before = stored?.get(path);
+    fields.set(path, before && before.shown === shown ? before : { shown, value });
+  };
+
+  fieldGroups(scope).forEach((group, path) => {
+    const arrayField = group.some((field) => isArrayFieldForCollection(field, path));
+    const value = arrayField ? readArrayFieldValues(group) : readFieldValue(group);
+    add(path, value, value);
+  });
+
+  ownElements(scope, ROWS).forEach((list) => {
+    const path = pathInside(scope, list);
+    if (path === undefined) return;
+    const rows = rowsOf(list).map(readRow);
+    // An empty list is saved only where the block had a value for it.
+    const value = rows.length > 0 || stored?.has(path) ? rows.map((row) => row.value) : undefined;
+    add(path, rows.map((row) => row.shown), value);
+  });
+  return fields;
+}
+
+/** Reads the entry of a row. What its fields do not show, such as an id, stays in the entry. */
+function readRow(row: HTMLElement): FieldState {
+  const fields = readFields(row);
+  const entry = fields.get('');
+  if (entry) return entry;
+  const shown = JSON.stringify(Array.from(fields, ([path, field]) => [path, field.shown]));
+  const stored = storedFields.get(row)?.get('');
+  if (stored?.shown === shown) return stored;
+  const before = stored?.value;
+  const value = before && typeof before === 'object' && !Array.isArray(before) ? deepCloneJSON(before) : {};
+  return { shown, value: setFields(value, fields) };
+}
+
+function setFields(target: Record<string, any>, fields: Map<string, FieldState>): Record<string, any> {
+  fields.forEach(({ value }, path) => {
+    if (value !== undefined) setByPath(target, stripArrayFieldSuffix(path), value);
+  });
+  return target;
 }
 
 function collectBlockData(item: HTMLElement): Record<string, any> {
-  const data: Record<string, any> = {};
-  const stored = storedFields.get(item);
-  readBlockFields(item).forEach((shown, key) => {
-    const before = stored?.get(key);
-    const value = before && before.shown === JSON.stringify(shown) ? before.value : shown;
-    if (value !== undefined) {
-      setByPath(data, stripArrayFieldSuffix(key), value);
+  return setFields({}, readFields(item));
+}
+
+/** Shows a stored value in the fields that have the same path. */
+function fillGroup(group: FieldElement[], path: string, value: any): void {
+  const choice = /^(select-multiple|checkbox|radio)$/.test(group[0].type);
+  if (choice || !Array.isArray(value) || !isArrayFieldForCollection(group[0], path)) {
+    group.forEach((field) => setFieldValue(field, value));
+    return;
+  }
+  // One input per entry, which is also what go-formgen's image picker expects.
+  for (let index = 0; index < Math.max(group.length, value.length); index += 1) {
+    if (!group[index]) {
+      const input = group[index - 1].cloneNode(true) as FieldElement;
+      input.removeAttribute('id');
+      group[index - 1].after(input);
+      group.push(input);
     }
+    setFieldValue(group[index], value[index] ?? '');
+  }
+}
+
+/** Shows stored values in the fields of a block or a row, and remembers them. */
+function fillFields(scope: HTMLElement, values: any): void {
+  const valueOf = (path: string | undefined) => (path === '' ? values : path && getByPath(values, path));
+  fieldGroups(scope).forEach((group, path) => {
+    const value = valueOf(path);
+    if (value !== undefined) fillGroup(group, path, value);
   });
-  return data;
+  ownElements(scope, ROWS).forEach((list) => {
+    const value = valueOf(pathInside(scope, list));
+    if (value === undefined) return;
+    rowsOf(list).forEach((row) => row.remove());
+    // A value that is no list opens as its only entry.
+    const entries = Array.isArray(value) ? value : value === null ? [] : [value];
+    entries.forEach((entry) => fillFields(addRow(list), entry));
+  });
+
+  const stored = new Map<string, FieldState>();
+  readFields(scope).forEach(({ shown }, path) => {
+    const value = valueOf(path);
+    if (value !== undefined) stored.set(path, { shown, value });
+  });
+  storedFields.set(scope, stored);
+  if (scope.hasAttribute('data-formgen-array-item')) stored.set('', { shown: readRow(scope).shown, value: values });
 }
 
 function collectTemplates(root: HTMLElement, config: BlockEditorConfig): Map<string, BlockTemplate> {
@@ -312,6 +486,23 @@ function collectTemplates(root: HTMLElement, config: BlockEditorConfig): Map<str
     });
   });
   return templates;
+}
+
+/** Compares two block types. Like on the server, a hyphen is the same as an underscore. */
+export function isSameBlockType(a: string, b: string): boolean {
+  const normalize = (type: string) => type.trim().toLowerCase().replace(/_/g, '-');
+  return normalize(a) === normalize(b);
+}
+
+function findTemplate(templates: Map<string, BlockTemplate>, type: string): BlockTemplate | undefined {
+  return templates.get(type) ?? Array.from(templates.values()).find((template) => isSameBlockType(template.type, type));
+}
+
+/** Describes a block that has no definition. Its card shows no fields and its entry is saved as it is. */
+function unknownTemplate(type: string): BlockTemplate {
+  const template = document.createElement('template');
+  template.innerHTML = '<p class="text-sm text-gray-500 dark:text-gray-400">This type of block cannot be edited here. The block stays as it is when you save.</p>';
+  return { type, label: 'Unknown block', icon: '?', template };
 }
 
 function syncTemplateRegistry(root: HTMLElement, config: BlockEditorConfig): Map<string, BlockTemplate> {
@@ -859,6 +1050,7 @@ function ensureTypeField(item: HTMLElement, type: string): void {
     hidden.name = '_type';
     hidden.value = type;
     hidden.readOnly = true;
+    hidden.disabled = true;
     hidden.setAttribute('data-block-type-input', 'true');
     hidden.setAttribute('data-block-ignore', 'true');
     item.appendChild(hidden);
@@ -867,6 +1059,7 @@ function ensureTypeField(item: HTMLElement, type: string): void {
   inputs.forEach((input) => {
     input.setAttribute('data-block-type-input', 'true');
     input.setAttribute('data-block-ignore', 'true');
+    input.disabled = true;
     if (input instanceof HTMLInputElement) {
       input.value = type;
       input.readOnly = true;
@@ -874,7 +1067,6 @@ function ensureTypeField(item: HTMLElement, type: string): void {
       Array.from(input.options).forEach((opt) => {
         opt.selected = opt.value === type;
       });
-      input.disabled = true;
     } else {
       input.value = type;
       input.readOnly = true;
@@ -887,7 +1079,8 @@ function ensureTypeField(item: HTMLElement, type: string): void {
 }
 
 /**
- * Ensure _schema field exists on the block item
+ * Ensure _schema field exists on the block item. Like _type, it is part of the
+ * block and not of the form around it.
  */
 function ensureSchemaField(item: HTMLElement, schemaVersion: string): void {
   const inputs = item.querySelectorAll<HTMLInputElement>('[name="_schema"], [data-block-schema-input]');
@@ -896,6 +1089,7 @@ function ensureSchemaField(item: HTMLElement, schemaVersion: string): void {
     hidden.type = 'hidden';
     hidden.name = '_schema';
     hidden.value = schemaVersion;
+    hidden.disabled = true;
     hidden.setAttribute('data-block-schema-input', 'true');
     hidden.setAttribute('data-block-ignore', 'true');
     item.appendChild(hidden);
@@ -906,6 +1100,7 @@ function ensureSchemaField(item: HTMLElement, schemaVersion: string): void {
     input.setAttribute('data-block-ignore', 'true');
     input.value = schemaVersion;
     input.readOnly = true;
+    input.disabled = true;
     const wrapper = input.closest<HTMLElement>('[data-component]');
     if (wrapper) {
       wrapper.classList.add('hidden');
@@ -936,11 +1131,19 @@ export function initBlockEditor(root: HTMLElement): void {
   const list = elements.list;
   const output = elements.output;
 
+  // Entries that are saved as they are, because no template covers them.
+  const keptEntries = new WeakMap<HTMLElement, any>();
+
+  // Without a block, a stored value that is no list of blocks stays as it is.
+  const storedValue = parseJSONValue<unknown>(output.value, output.value.trim() || []);
+  const emptyValue = storedValue === null || Array.isArray(storedValue) ? '[]' : output.value;
+
   const syncOutput = () => {
     const items = Array.from(list.querySelectorAll<HTMLElement>('[data-block-item]'));
     let hasValidationErrors = false;
 
     const payload = items.map((item) => {
+      if (keptEntries.has(item)) return keptEntries.get(item);
       const data = collectBlockData(item);
       const blockType = item.dataset.blockType || data._type || '';
       if (blockType) data._type = blockType;
@@ -950,7 +1153,7 @@ export function initBlockEditor(root: HTMLElement): void {
       if (schemaVersion) {
         data._schema = schemaVersion;
       } else {
-        const template = templates.get(blockType);
+        const template = findTemplate(templates, blockType);
         if (template?.schemaVersion) {
           data._schema = template.schemaVersion;
         }
@@ -958,7 +1161,7 @@ export function initBlockEditor(root: HTMLElement): void {
 
       // Validate block if enabled
       if (validateOnInput) {
-        const template = templates.get(blockType);
+        const template = findTemplate(templates, blockType);
         if (template) {
           const errors = validateBlock(item, template);
           showBlockErrors(item, errors);
@@ -970,7 +1173,7 @@ export function initBlockEditor(root: HTMLElement): void {
 
       return data;
     });
-    output.value = JSON.stringify(payload);
+    output.value = items.length > 0 ? JSON.stringify(payload) : emptyValue;
 
     // Update root element validation state
     root.dataset.blockEditorValid = hasValidationErrors ? 'false' : 'true';
@@ -978,17 +1181,18 @@ export function initBlockEditor(root: HTMLElement): void {
 
   const updateNames = () => {
     const items = Array.from(list.querySelectorAll<HTMLElement>('[data-block-item]'));
+    // A radio button switches others off that have its new name at that moment.
+    const chosen = list.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked');
     items.forEach((item, index) => {
-      item.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea').forEach((field) => {
-        if (field.dataset.blockIgnore === 'true' || field.hasAttribute('data-block-ignore')) return;
-        const original = field.getAttribute('data-block-field-name') || field.name;
+      numberRows(item);
+      item.querySelectorAll<FieldElement>('input, select, textarea').forEach((field) => {
+        const original = field.matches(IGNORED_FIELDS) ? null : fieldName(field);
         if (!original) return;
-        if (!field.hasAttribute('data-block-field-name')) {
-          field.setAttribute('data-block-field-name', original);
-        }
+        field.setAttribute('data-block-field-name', original);
         field.name = buildInputName(baseName, index, original);
       });
     });
+    chosen.forEach((radio) => { radio.checked = true; });
   };
 
   const updateEmptyState = () => {
@@ -1010,24 +1214,14 @@ export function initBlockEditor(root: HTMLElement): void {
     });
   }
 
-  const fillValues = (item: HTMLElement, values: Record<string, any>) => {
-    item.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea').forEach((field) => {
-      const key = field.getAttribute('data-block-field-name') || field.name;
-      if (!key) return;
-      const value = getByPath(values, key);
-      if (value !== undefined) {
-        setFieldValue(field, value);
-      }
-    });
-  };
-
   const createBlockItem = (template: BlockTemplate, values?: Record<string, any>) => {
     const resolvedSchema = resolveSchemaVersion(template, values, config.schemaVersionPattern);
+    const type = typeof values?._type === 'string' ? values._type : template.type;
 
     const wrapper = document.createElement('div');
     wrapper.className = 'border border-gray-200 rounded-lg bg-white shadow-sm dark:bg-slate-900 dark:border-gray-700';
     wrapper.setAttribute('data-block-item', 'true');
-    wrapper.dataset.blockType = template.type;
+    wrapper.dataset.blockType = type;
     if (sortable) {
       wrapper.setAttribute('draggable', 'true');
     }
@@ -1111,20 +1305,16 @@ export function initBlockEditor(root: HTMLElement): void {
     body.className = 'p-4 space-y-4';
     body.setAttribute('data-block-body', 'true');
 
-    const fragment = template.template.content.cloneNode(true) as DocumentFragment;
-    body.appendChild(fragment);
+    body.appendChild(copyTemplate(template.template));
 
     wrapper.appendChild(header);
     wrapper.appendChild(body);
 
-    ensureTypeField(wrapper, template.type);
+    ensureTypeField(wrapper, type);
     ensureSchemaField(wrapper, resolvedSchema);
     wrapper.dataset.blockSchema = resolvedSchema;
 
-    if (values) {
-      fillValues(wrapper, values);
-      rememberStoredFields(wrapper, values);
-    }
+    if (values) fillFields(wrapper, values);
 
     // Mark required fields with visual indicators (Phase 7.2)
     const requiredFields = template.requiredFields || [];
@@ -1143,9 +1333,18 @@ export function initBlockEditor(root: HTMLElement): void {
   };
 
   const addBlock = (type: string, values?: Record<string, any>) => {
-    const template = templates.get(type);
+    const template = findTemplate(templates, type);
     if (!template) return;
     const item = createBlockItem(template, values);
+    list.appendChild(item);
+    syncAll();
+  };
+  startedEditors.set(root, addBlock);
+
+  const keepEntry = (type: string, entry: any) => {
+    const item = createBlockItem(unknownTemplate(type), entry);
+    if (!entry._schema) item.querySelector('[data-block-schema-badge]')?.remove();
+    keptEntries.set(item, entry);
     list.appendChild(item);
     syncAll();
   };
@@ -1167,6 +1366,12 @@ export function initBlockEditor(root: HTMLElement): void {
     if (!(target instanceof HTMLElement)) return;
     const item = target.closest<HTMLElement>('[data-block-item]');
     if (!item) return;
+    const rowButton = target.closest<HTMLElement>('[data-formgen-array-action]');
+    if (rowButton) {
+      changeRows(rowButton);
+      syncAll();
+      return;
+    }
     if (target.closest('[data-block-remove]')) {
       item.remove();
       syncAll();
@@ -1206,6 +1411,11 @@ export function initBlockEditor(root: HTMLElement): void {
     if (!(target instanceof HTMLElement) || !target.closest('[data-block-item]')) return;
     syncAll();
   });
+  // A browser cannot show its message on a field of a collapsed block.
+  root.addEventListener('invalid', (event) => {
+    const item = (event.target as HTMLElement).closest('[data-block-collapsed="true"]');
+    item?.querySelector<HTMLElement>('[data-block-collapse]')?.click();
+  }, true);
 
   // =============================================================================
   // DRAG & DROP IMPLEMENTATION
@@ -1268,7 +1478,7 @@ export function initBlockEditor(root: HTMLElement): void {
         event.dataTransfer.setData('text/plain', 'block');
 
         if (enableCrossEditor) {
-          const blockData = {
+          const blockData = keptEntries.get(item) ?? {
             ...collectBlockData(item),
             _type: item.dataset.blockType || '',
             _schema: item.dataset.blockSchema || '',
@@ -1330,8 +1540,8 @@ export function initBlockEditor(root: HTMLElement): void {
           try {
             const blockData = JSON.parse(blockDataStr);
             const type = blockData._type;
-            if (type && templates.has(type)) {
-              const template = templates.get(type)!;
+            const template = type && findTemplate(templates, type);
+            if (template) {
               const newItem = createBlockItem(template, blockData);
               if (result) {
                 if (result.position === 'before') {
@@ -1675,9 +1885,12 @@ export function initBlockEditor(root: HTMLElement): void {
 
   const embeddedBlocks = parseJSONArray<any>(output.value, []);
   embeddedBlocks.forEach((entry) => {
-    const type = typeof entry === 'object' && entry ? (entry._type as string) : '';
-    if (type && templates.has(type)) {
+    if (entry === null) return;
+    const type = typeof entry._type === 'string' ? entry._type : '';
+    if (findTemplate(templates, type)) {
       addBlock(type, entry);
+    } else {
+      keepEntry(type, entry);
     }
   });
 
@@ -1741,9 +1954,16 @@ export function refreshBlockTemplateRegistry(root: HTMLElement): void {
   syncTemplateRegistry(root, config);
 }
 
+/** Adds an empty block of a registered type to an editor that has started. */
+export function addEditorBlock(root: HTMLElement, type: string): void {
+  startedEditors.get(root)?.(type);
+}
+
 export function initBlockEditors(scope: ParentNode = document): void {
   const roots = Array.from(scope.querySelectorAll<HTMLElement>('[data-component="block"], [data-block-editor]'));
   roots
+    // go-formgen wraps each editor in an element with the name of its component.
+    .filter((root) => !root.querySelector('[data-block-editor]') && !startedEditors.has(root))
     .filter((root) => root.dataset.blockLibraryPicker !== 'true' && root.dataset.blockInit !== 'manual')
     .forEach((root) => initBlockEditor(root));
 }

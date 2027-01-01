@@ -432,6 +432,46 @@ func TestParseFormPayloadCoercesIndexedArrayItems(t *testing.T) {
 	}
 }
 
+// A block editor submits its blocks as JSON, and its controls next to it.
+func TestParseFormPayloadTakesListsFromTheirJSON(t *testing.T) {
+	object := map[string]any{"type": "object"}
+	schema := map[string]any{"type": "object", "properties": map[string]any{
+		"blocks": map[string]any{"type": "array", "items": object},
+		"body":   map[string]any{"type": "object", "properties": map[string]any{"blocks": map[string]any{"type": "array", "items": object}}},
+		"tags":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"links":  map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"label": map[string]any{"type": "string"}}}},
+	}}
+	ctx := router.NewMockContext()
+	ctx.On("Body").Return([]byte(url.Values{
+		"blocks":                     {`[{"_type":"card","links":[{"label":"A"}]}]`},
+		"blocks[0][title]":           {"A"},
+		"blocks[0][links][0][label]": {"A"},
+		"blocks[0].title":            {"A"},
+		"body.blocks":                {`[]`},
+		"body.blocks[0][points][0]":  {"A"},
+		"tags":                       {""},
+		"tags[]":                     {"news"},
+		"links[0].label":             {"Home"},
+	}.Encode()))
+	payload, err := (&contentEntryHandlers{}).parseFormPayload(ctx, schema)
+	if err != nil {
+		t.Fatalf("parseFormPayload: %v", err)
+	}
+	want := map[string]any{
+		"blocks": []any{map[string]any{"_type": "card", "links": []any{map[string]any{"label": "A"}}}},
+		"body":   map[string]any{"blocks": []any{}},
+		"links":  []any{map[string]any{"label": "Home"}},
+	}
+	for name, value := range want {
+		if !reflect.DeepEqual(payload[name], value) {
+			t.Errorf("expected %s %#v, got %#v", name, value, payload[name])
+		}
+	}
+	if len(payload) != 4 {
+		t.Errorf("expected no other values than blocks, body, links and tags, got %#v", payload)
+	}
+}
+
 func TestParseFormPayloadRejectsNestedAppendObjectFields(t *testing.T) {
 	form := url.Values{}
 	form.Set("columns[0].entries[].topic_id", "topic-refuge-id")

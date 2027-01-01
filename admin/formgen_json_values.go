@@ -99,7 +99,7 @@ func formgenEditsWhole(field formgenmodel.Field) bool {
 	if len(field.Nested) == 0 {
 		return true
 	}
-	switch primitives.FirstNonEmptyRaw(formgenOwnComponent(field), field.Metadata["admin.widget"], field.Metadata["widget"], field.UIHints["widget"]) {
+	switch primitives.FirstNonEmptyRaw(formgenOwnComponent(field), formgenWidget(field)) {
 	case components.NameJSONEditor, widgets.WidgetJSONEditor, components.NameTextarea, "schema-editor":
 		return true
 	default:
@@ -109,6 +109,10 @@ func formgenEditsWhole(field formgenmodel.Field) bool {
 
 func formgenOwnComponent(field formgenmodel.Field) string {
 	return primitives.FirstNonEmptyRaw(field.UIHints["component"], field.Metadata["component.name"])
+}
+
+func formgenWidget(field formgenmodel.Field) string {
+	return primitives.FirstNonEmptyRaw(field.Metadata["admin.widget"], field.Metadata["widget"], field.UIHints["widget"])
 }
 
 func formgenWholeValue(field formgenmodel.Field, stored any) any {

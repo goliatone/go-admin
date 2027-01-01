@@ -1251,7 +1251,7 @@ func NewFormgenSchemaValidatorWithAPIBase(basePath, apiBase string) (*FormgenSch
 	orch := formgenorchestrator.New(
 		formgenorchestrator.WithRegistry(registry),
 		formgenorchestrator.WithDefaultRenderer(renderer.Name()),
-		formgenorchestrator.WithSchemaTransformer(jsonEditorHybridTransformer()),
+		formgenorchestrator.WithSchemaTransformer(formgenFieldTransformer()),
 		WithFormgenJSONValues(),
 	)
 	return &FormgenSchemaValidator{orchestrator: orch, renderer: renderer.Name()}, nil
@@ -1466,6 +1466,12 @@ func completeFormgenFields(value any) {
 	switch schema := value.(type) {
 	case []any:
 		for _, branch := range schema {
+			// Only the title of a block is a label. The hints of any other branch
+			// would replace those of its field.
+			block := primitives.MapFromAnyEmpty(branch)
+			if primitives.MapFromAnyEmpty(block["properties"])["_type"] != nil {
+				labelFormgenField(block)
+			}
 			completeFormgenFields(branch)
 		}
 	case map[string]any:
@@ -1868,11 +1874,17 @@ func parseSchemaPayload(body map[string]any) (map[string]any, map[string]any, Sc
 	return schema, uiSchema, opts, nil
 }
 
-// jsonEditorHybridTransformer returns a transformer that sets editorMode to
-// "hybrid" on schemaless object fields so the JSON editor renders with both
-// the GUI key-value editor and the raw textarea.
-func jsonEditorHybridTransformer() formgenorchestrator.TransformerFunc {
+// formgenFieldTransformer returns a transformer that connects lists of blocks
+// with their editor and sets editorMode to "hybrid" on schemaless object fields
+// so the JSON editor renders with both the GUI key-value editor and the raw
+// textarea.
+func formgenFieldTransformer() formgenorchestrator.TransformerFunc {
 	return func(ctx context.Context, form *formgenmodel.FormModel) error {
+		if ctx.Value(blockTemplateContextKey{}) != nil {
+			form.Fields = blockRows(form.Fields)
+		} else {
+			openBlockLists(form.Fields)
+		}
 		setHybridMode(form.Fields)
 		return nil
 	}
@@ -1888,11 +1900,12 @@ func setHybridMode(fields []formgenmodel.Field) {
 			field.UIHints["editorMode"] = "hybrid"
 			field.UIHints["editorActiveView"] = "gui"
 		}
-		if len(field.Nested) > 0 {
-			setHybridMode(field.Nested)
-		}
-		if field.Items != nil && len(field.Items.Nested) > 0 {
-			setHybridMode(field.Items.Nested)
+		setHybridMode(field.Nested)
+		setHybridMode(field.OneOf)
+		if field.Items != nil {
+			entry := []formgenmodel.Field{*field.Items}
+			setHybridMode(entry)
+			field.Items = &entry[0]
 		}
 	}
 }

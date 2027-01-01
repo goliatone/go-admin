@@ -189,6 +189,9 @@ func TestFormgenSchemaValidator_RenderForm_ShowsTitlesAsLabels(t *testing.T) {
 			"mood":     map[string]any{"type": "string", "title": "Unused", "x-formgen-label": "Feeling"},
 			"status":   map[string]any{"type": "string", "title": "Unused"},
 			"tone":     map[string]any{"$ref": "#/$defs/tone", "title": "Unused"},
+			"note": map[string]any{"title": "Notes", "x-formgen": map[string]any{"helpText": "May stay empty"}, "anyOf": []any{
+				map[string]any{"type": "string", "title": "Unused"}, map[string]any{"type": "null"},
+			}},
 			"links": map[string]any{"type": "array", "title": "Web links", "items": map[string]any{
 				"type":       "object",
 				"title":      "Web link",
@@ -222,6 +225,7 @@ func TestFormgenSchemaValidator_RenderForm_ShowsTitlesAsLabels(t *testing.T) {
 		"mood":        "Feeling",
 		"status":      "Publication",
 		"tone":        "Tone",
+		"note":        "Notes",
 		"links":       "Web links",
 		"links-0":     "Web link",
 		"links-0-url": "Web address",
@@ -230,7 +234,7 @@ func TestFormgenSchemaValidator_RenderForm_ShowsTitlesAsLabels(t *testing.T) {
 			t.Errorf("expected label %q for %s, got %q", want, field, labels[field])
 		}
 	}
-	for _, help := range []string{"Friendly or formal", "Two lines at most"} {
+	for _, help := range []string{"Friendly or formal", "Two lines at most", "May stay empty"} {
 		if !strings.Contains(html, help) {
 			t.Errorf("expected the label to leave help text %q in html: %s", help, html)
 		}

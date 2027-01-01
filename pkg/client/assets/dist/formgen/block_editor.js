@@ -1,107 +1,113 @@
-import { onReady as pe } from "../shared/dom-ready.js";
-import { parseJSONArray as W, parseJSONValue as ee } from "../shared/json-parse.js";
-var K = /* @__PURE__ */ new WeakMap();
-function te(t) {
-  const e = ee(t, null);
+import { deepCloneJSON as $e } from "../shared/deep-clone.js";
+import { onReady as De } from "../shared/dom-ready.js";
+import { parseJSONArray as oe, parseJSONValue as W } from "../shared/json-parse.js";
+var ae = /* @__PURE__ */ new WeakMap(), J = /* @__PURE__ */ new WeakMap(), N = "[data-formgen-array-items]", Me = [
+  "name",
+  "data-block-field-name",
+  "data-formgen-array-name",
+  "data-formgen-array-path"
+], me = "[data-block-ignore], [data-relationship-hidden] *";
+function pe(t) {
+  const e = W(t, null);
   return e && typeof e == "object" ? e : {};
 }
-function ne(t) {
-  return te(t.closest("[data-component-config]")?.getAttribute("data-component-config") ?? null);
+function be(t) {
+  return pe(t.closest("[data-component-config]")?.getAttribute("data-component-config") ?? null);
 }
-function re(t) {
+function he(t) {
   if (t == null) return;
   const e = t.trim().toLowerCase();
   if (e === "true") return !0;
   if (e === "false") return !1;
 }
-function be(t) {
-  const e = t.querySelector("[data-block-list]"), r = t.querySelector("input[data-block-output]");
-  if (!e || !r) return null;
-  const n = t.querySelector("[data-block-add-select]"), o = t.querySelector("[data-block-add]"), l = t.querySelector("[data-block-empty]");
+function He(t) {
+  const e = t.querySelector("[data-block-list]"), n = t.querySelector("input[data-block-output]");
+  if (!e || !n) return null;
+  const r = t.querySelector("[data-block-add-select]"), o = t.querySelector("[data-block-add]"), a = t.querySelector("[data-block-empty]");
   return {
     root: t,
     list: e,
-    output: r,
-    addSelect: n ?? void 0,
+    output: n,
+    addSelect: r ?? void 0,
     addButton: o ?? void 0,
-    emptyState: l ?? void 0
+    emptyState: a ?? void 0
   };
 }
-function V(t) {
+function P(t) {
   return t.replace(/\]/g, "").split(/\.|\[/).map((e) => e.trim()).filter((e) => e.length > 0);
 }
-function ge(t, e, r) {
-  if (!t) return r;
-  const n = V(r);
+function Fe(t, e, n) {
+  if (!t) return n;
+  const r = P(n);
   let o = `${t}[${e}]`;
-  for (const l of n) o += `[${l}]`;
+  for (const a of r) o += `[${a}]`;
   return o;
 }
-function oe(t, e) {
+function Oe(t, e) {
   if (!t || !e) return;
-  const r = V(e);
-  let n = t;
-  for (const o of r) {
-    if (n == null) return;
-    n = n[o];
+  const n = P(e);
+  let r = t;
+  for (const o of n) {
+    if (r == null) return;
+    r = r[o];
   }
-  return n;
+  return r;
 }
-function he(t, e, r) {
+function Re(t, e, n) {
   if (!e) return;
-  const n = V(e);
-  if (n.length === 0) return;
+  const r = P(e);
+  if (r.length === 0) return;
   let o = t;
-  n.forEach((l, m) => {
-    const v = m === n.length - 1, E = n[m + 1], A = E !== void 0 && /^\d+$/.test(E);
-    if (v) {
-      if (l === "") return;
-      o[l] = r;
+  r.forEach((a, i) => {
+    const b = i === r.length - 1, x = r[i + 1], A = x !== void 0 && /^\d+$/.test(x);
+    if (b) {
+      if (a === "") return;
+      o[a] = n;
       return;
     }
-    (o[l] == null || typeof o[l] != "object") && (o[l] = A ? [] : {}), o = o[l];
+    (o[a] == null || typeof o[a] != "object") && (o[a] = A ? [] : {}), o = o[a];
   });
 }
-function ke(t) {
+function Ve(t) {
   if (t.length === 0) return;
   const e = t[0];
-  if (e instanceof HTMLSelectElement && e.multiple) return Array.from(e.selectedOptions).map((r) => r.value);
+  if (e instanceof HTMLSelectElement && e.multiple) return Array.from(e.selectedOptions).map((n) => n.value);
   if (e instanceof HTMLInputElement) {
     if (e.type === "radio") {
-      const r = t.find((n) => n.checked);
-      return r ? r.value : void 0;
+      const n = t.find((r) => r.checked);
+      return n ? n.value : void 0;
     }
     if (e.type === "checkbox")
-      return t.length > 1 ? t.filter((r) => r.checked).map((r) => r.value) : e.checked;
+      return t.length > 1 ? t.filter((n) => n.checked).map((n) => n.value) : e.checked;
   }
-  return e.hasAttribute("data-json-editor-input") ? ee(e.value, e.value) : e.value;
+  return e.hasAttribute("data-json-editor-input") ? W(e.value, e.value) : e.value;
 }
-function ye(t) {
+function _e(t) {
   const e = [];
-  return t.forEach((r) => {
-    if (r instanceof HTMLInputElement && r.type === "checkbox") {
-      r.checked && e.push(r.value);
+  return t.forEach((n) => {
+    if (n instanceof HTMLInputElement && n.type === "checkbox") {
+      n.checked && e.push(n.value);
       return;
     }
-    if (r instanceof HTMLSelectElement && r.multiple) {
-      e.push(...Array.from(r.selectedOptions).map((n) => n.value));
+    if (n instanceof HTMLSelectElement && n.multiple) {
+      e.push(...Array.from(n.selectedOptions).map((r) => r.value));
       return;
     }
-    r instanceof HTMLInputElement && r.type === "hidden" && r.value.trim() === "" || e.push(r.value);
+    n.value.trim() !== "" && e.push(n.value);
   }), e;
 }
-function xe(t) {
+function Ye(t) {
   return t.endsWith("[]") ? t.slice(0, -2) : t;
 }
-function ve(t) {
-  return te(t.closest("[data-component-config]")?.getAttribute("data-component-config") ?? null);
+function je(t) {
+  return pe(t.closest("[data-component-config]")?.getAttribute("data-component-config") ?? null);
 }
-function ae(t, e) {
+function ge(t, e) {
   if (e.endsWith("[]") || t.name.endsWith("[]")) return !0;
-  const r = ve(t);
-  return r.multiple === !0 || r.multiple === "true";
+  const n = je(t);
+  return n.multiple === !0 || n.multiple === "true";
 }
-function Ee(t, e) {
+function le(t, e) {
   if (e == null) return;
   if (t instanceof HTMLInputElement) {
     if (t.type === "checkbox") {
@@ -114,134 +120,263 @@ function Ee(t, e) {
     }
   }
   if (t instanceof HTMLSelectElement && t.multiple) {
-    const n = Array.isArray(e) ? e.map(String) : [String(e)];
+    const r = Array.isArray(e) ? e.map(String) : [String(e)];
     Array.from(t.options).forEach((o) => {
-      o.selected = n.includes(o.value);
+      o.selected = r.includes(o.value);
     });
     return;
   }
-  t.value = typeof e == "object" && !ae(t, t.name) ? JSON.stringify(e, null, t instanceof HTMLTextAreaElement ? 2 : 0) : String(e);
-  const r = t.closest("[data-json-editor]")?.querySelector("[data-json-editor-preview]");
-  r && (r.textContent = t.value);
+  t.value = typeof e == "object" ? JSON.stringify(e, null, t instanceof HTMLTextAreaElement ? 2 : 0) : String(e);
+  const n = t.closest("[data-json-editor]")?.querySelector("[data-json-editor-preview]");
+  n && (n.textContent = t.value);
 }
-var le = /* @__PURE__ */ new WeakMap();
-function ce(t) {
-  const e = /* @__PURE__ */ new Map();
-  t.querySelectorAll("input, select, textarea").forEach((n) => {
-    if (n.dataset.blockIgnore === "true" || n.hasAttribute("data-block-ignore")) return;
-    const o = n.getAttribute("data-block-field-name") || n.name || "";
-    o && (e.has(o) || e.set(o, []), e.get(o).push(n));
-  });
-  const r = /* @__PURE__ */ new Map();
-  return e.forEach((n, o) => {
-    const l = n.some((m) => ae(m, o));
-    r.set(o, l ? ye(n) : ke(n));
-  }), r;
-}
-function Ae(t, e) {
-  const r = /* @__PURE__ */ new Map();
-  ce(t).forEach((n, o) => {
-    const l = oe(e, o);
-    l !== void 0 && r.set(o, {
-      shown: JSON.stringify(n),
-      value: l
-    });
-  }), le.set(t, r);
-}
-function z(t) {
-  const e = {}, r = le.get(t);
-  return ce(t).forEach((n, o) => {
-    const l = r?.get(o), m = l && l.shown === JSON.stringify(n) ? l.value : n;
-    m !== void 0 && he(e, xe(o), m);
+var We = [
+  "id",
+  "for",
+  "list",
+  "aria-labelledby",
+  "aria-describedby",
+  "aria-controls"
+], ce = 0;
+function ye(t) {
+  const e = t.content.cloneNode(!0), n = Array.from(e.querySelectorAll("*")).filter((o) => o instanceof HTMLElement), r = n.map((o) => o.id).filter(Boolean);
+  return ce += 1, n.forEach((o) => {
+    We.forEach((a) => {
+      const i = o.getAttribute(a)?.split(" ");
+      i && o.setAttribute(a, i.map((b) => r.includes(b) ? `${b}--${ce}` : b).join(" "));
+    }), o.matches(N) && o.setAttribute("data-formgen-array-initialized", "true");
   }), e;
 }
-function Ce(t, e) {
-  const r = /* @__PURE__ */ new Map();
-  return t.querySelectorAll("template[data-block-template]").forEach((n) => {
-    const o = n.dataset.blockType?.trim();
-    if (!o) return;
-    const l = n.dataset.blockLabel?.trim() || o, m = n.dataset.blockIcon?.trim(), v = re(n.dataset.blockCollapsed), E = n.dataset.blockSchemaVersion?.trim() || ie(o, e.schemaVersionPattern), A = n.dataset.blockRequiredFields?.trim(), L = A ? A.split(",").map((c) => c.trim()).filter(Boolean) : e.requiredFields?.[o] || [];
-    r.set(o, {
-      type: o,
-      label: l,
-      icon: m || void 0,
-      collapsed: v,
-      schemaVersion: E,
-      requiredFields: L,
-      template: n
+function O(t) {
+  return Array.from(t.querySelectorAll(":scope > [data-formgen-array-item]"));
+}
+function ke(t) {
+  const e = t.querySelector(":scope > template"), n = ye(e).firstElementChild;
+  return n.querySelectorAll("[data-formgen-prototype-disabled]").forEach((r) => {
+    r.disabled = !1;
+    const o = r.closest("[data-json-editor-disabled]");
+    o?.removeAttribute("data-json-editor-disabled"), o?.querySelectorAll("button").forEach((a) => {
+      a.disabled = !1;
     });
-  }), r;
+  }), xe(n, `${t.dataset.formgenArrayName}[${O(t).length}]`), t.insertBefore(n, e), n;
 }
-function se(t, e) {
-  const r = K.get(t) ?? /* @__PURE__ */ new Map(), n = Ce(t, e);
-  return r.clear(), n.forEach((o, l) => r.set(l, o)), K.set(t, r), r;
+function xe(t, e) {
+  const n = t.dataset.formgenArrayPath ?? "";
+  n !== e && [t, ...Array.from(t.querySelectorAll("*"))].forEach((r) => {
+    Me.forEach((o) => {
+      const a = r.getAttribute(o);
+      a?.startsWith(n) && r.setAttribute(o, e + a.slice(n.length));
+    });
+  });
 }
-function ie(t, e) {
+function Je(t) {
+  t.querySelectorAll(N).forEach((e) => {
+    O(e).forEach((n, r) => xe(n, `${e.dataset.formgenArrayName}[${r}]`));
+  });
+}
+function Pe(t) {
+  if (t.dataset.formgenArrayAction === "add") {
+    const r = t.parentElement?.querySelector(`:scope > ${N}`);
+    r && ke(r).querySelector("input, select, textarea")?.focus();
+    return;
+  }
+  const e = t.closest("[data-formgen-array-item]"), n = e?.closest(N)?.parentElement?.querySelector(':scope > [data-formgen-array-action="add"]');
+  e?.remove(), n?.focus();
+}
+function U(t, e) {
+  const n = t.closest(N);
+  return Array.from(t.querySelectorAll(e)).filter((r) => r.parentElement?.closest(N) === n);
+}
+function ve(t) {
+  const e = t.closest("[data-media-picker-hidden], [data-fg-uploader-hidden]")?.previousElementSibling ?? t;
+  return e.getAttribute("data-block-field-name") || e.getAttribute("name");
+}
+function K(t, e) {
+  const n = t.dataset.formgenArrayPath ?? "", r = e.dataset.formgenArrayName || ve(e);
+  return r?.startsWith(n) ? r.slice(n.length).replace(/^\./, "") : void 0;
+}
+function Ee(t) {
+  const e = /* @__PURE__ */ new Map();
+  return U(t, "input, select, textarea").forEach((n) => {
+    const r = n.matches(me) ? void 0 : K(t, n);
+    r !== void 0 && (e.has(r) || e.set(r, []), e.get(r).push(n));
+  }), e;
+}
+var z = /* @__PURE__ */ new WeakMap();
+function G(t) {
+  const e = z.get(t), n = /* @__PURE__ */ new Map(), r = (o, a, i) => {
+    const b = JSON.stringify(a), x = e?.get(o);
+    n.set(o, x && x.shown === b ? x : {
+      shown: b,
+      value: i
+    });
+  };
+  return Ee(t).forEach((o, a) => {
+    const i = o.some((b) => ge(b, a)) ? _e(o) : Ve(o);
+    r(a, i, i);
+  }), U(t, N).forEach((o) => {
+    const a = K(t, o);
+    if (a === void 0) return;
+    const i = O(o).map(Ae), b = i.length > 0 || e?.has(a) ? i.map((x) => x.value) : void 0;
+    r(a, i.map((x) => x.shown), b);
+  }), n;
+}
+function Ae(t) {
+  const e = G(t), n = e.get("");
+  if (n) return n;
+  const r = JSON.stringify(Array.from(e, ([i, b]) => [i, b.shown])), o = z.get(t)?.get("");
+  if (o?.shown === r) return o;
+  const a = o?.value;
+  return {
+    shown: r,
+    value: Se(a && typeof a == "object" && !Array.isArray(a) ? $e(a) : {}, e)
+  };
+}
+function Se(t, e) {
+  return e.forEach(({ value: n }, r) => {
+    n !== void 0 && Re(t, Ye(r), n);
+  }), t;
+}
+function se(t) {
+  return Se({}, G(t));
+}
+function Ue(t, e, n) {
+  if (/^(select-multiple|checkbox|radio)$/.test(t[0].type) || !Array.isArray(n) || !ge(t[0], e)) {
+    t.forEach((r) => le(r, n));
+    return;
+  }
+  for (let r = 0; r < Math.max(t.length, n.length); r += 1) {
+    if (!t[r]) {
+      const o = t[r - 1].cloneNode(!0);
+      o.removeAttribute("id"), t[r - 1].after(o), t.push(o);
+    }
+    le(t[r], n[r] ?? "");
+  }
+}
+function Ce(t, e) {
+  const n = (o) => o === "" ? e : o && Oe(e, o);
+  Ee(t).forEach((o, a) => {
+    const i = n(a);
+    i !== void 0 && Ue(o, a, i);
+  }), U(t, N).forEach((o) => {
+    const a = n(K(t, o));
+    a !== void 0 && (O(o).forEach((i) => i.remove()), (Array.isArray(a) ? a : a === null ? [] : [a]).forEach((i) => Ce(ke(o), i)));
+  });
+  const r = /* @__PURE__ */ new Map();
+  G(t).forEach(({ shown: o }, a) => {
+    const i = n(a);
+    i !== void 0 && r.set(a, {
+      shown: o,
+      value: i
+    });
+  }), z.set(t, r), t.hasAttribute("data-formgen-array-item") && r.set("", {
+    shown: Ae(t).shown,
+    value: e
+  });
+}
+function Ke(t, e) {
+  const n = /* @__PURE__ */ new Map();
+  return t.querySelectorAll("template[data-block-template]").forEach((r) => {
+    const o = r.dataset.blockType?.trim();
+    if (!o) return;
+    const a = r.dataset.blockLabel?.trim() || o, i = r.dataset.blockIcon?.trim(), b = he(r.dataset.blockCollapsed), x = r.dataset.blockSchemaVersion?.trim() || qe(o, e.schemaVersionPattern), A = r.dataset.blockRequiredFields?.trim(), q = A ? A.split(",").map((s) => s.trim()).filter(Boolean) : e.requiredFields?.[o] || [];
+    n.set(o, {
+      type: o,
+      label: a,
+      icon: i || void 0,
+      collapsed: b,
+      schemaVersion: x,
+      requiredFields: q,
+      template: r
+    });
+  }), n;
+}
+function ze(t, e) {
+  const n = (r) => r.trim().toLowerCase().replace(/_/g, "-");
+  return n(t) === n(e);
+}
+function M(t, e) {
+  return t.get(e) ?? Array.from(t.values()).find((n) => ze(n.type, e));
+}
+function Ge(t) {
+  const e = document.createElement("template");
+  return e.innerHTML = '<p class="text-sm text-gray-500 dark:text-gray-400">This type of block cannot be edited here. The block stays as it is when you save.</p>', {
+    type: t,
+    label: "Unknown block",
+    icon: "?",
+    template: e
+  };
+}
+function we(t, e) {
+  const n = ae.get(t) ?? /* @__PURE__ */ new Map(), r = Ke(t, e);
+  return n.clear(), r.forEach((o, a) => n.set(a, o)), ae.set(t, n), n;
+}
+function qe(t, e) {
   return e ? e.replace("{type}", t) : `${t}@v1.0.0`;
 }
-function Se(t, e, r) {
-  const n = e && typeof e._schema == "string" ? e._schema.trim() : "";
-  return n || (t.schemaVersion ? t.schemaVersion : ie(t.type, r));
+function Qe(t, e, n) {
+  const r = e && typeof e._schema == "string" ? e._schema.trim() : "";
+  return r || (t.schemaVersion ? t.schemaVersion : qe(t.type, n));
 }
-function Le(t, e) {
-  const r = [], n = e.requiredFields || [];
-  for (const o of n) {
-    const l = t.querySelector(`[name="${o}"], [data-block-field-name="${o}"]`);
-    if (!l) continue;
-    let m = !1;
-    if (l instanceof HTMLInputElement)
-      if (l.type === "checkbox") m = !l.checked;
-      else if (l.type === "radio") {
-        const v = t.querySelectorAll(`[name="${l.name}"]`);
-        m = !Array.from(v).some((E) => E.checked);
-      } else m = !l.value.trim();
-    else l instanceof HTMLSelectElement ? m = !l.value || l.value === "" : m = !l.value.trim();
-    m && r.push({
+function Xe(t, e) {
+  const n = [], r = e.requiredFields || [];
+  for (const o of r) {
+    const a = t.querySelector(`[name="${o}"], [data-block-field-name="${o}"]`);
+    if (!a) continue;
+    let i = !1;
+    if (a instanceof HTMLInputElement)
+      if (a.type === "checkbox") i = !a.checked;
+      else if (a.type === "radio") {
+        const b = t.querySelectorAll(`[name="${a.name}"]`);
+        i = !Array.from(b).some((x) => x.checked);
+      } else i = !a.value.trim();
+    else a instanceof HTMLSelectElement ? i = !a.value || a.value === "" : i = !a.value.trim();
+    i && n.push({
       field: o,
       message: `${o} is required`
     });
   }
-  return r;
+  return n;
 }
-function Be(t, e) {
-  if (qe(t), e.length === 0) return;
+function Ze(t, e) {
+  if (et(t), e.length === 0) return;
   t.classList.add("block-item--invalid"), t.dataset.blockValid = "false";
-  const r = t.querySelector("[data-block-header]");
-  if (r) {
-    const n = document.createElement("span");
-    n.className = "block-error-badge text-xs text-red-600 bg-red-50 px-2 py-0.5 rounded-full dark:bg-red-900/20 dark:text-red-400", n.textContent = `${e.length} error${e.length > 1 ? "s" : ""}`, n.setAttribute("data-block-error-badge", "true"), r.querySelector(".flex")?.appendChild(n);
+  const n = t.querySelector("[data-block-header]");
+  if (n) {
+    const r = document.createElement("span");
+    r.className = "block-error-badge text-xs text-red-600 bg-red-50 px-2 py-0.5 rounded-full dark:bg-red-900/20 dark:text-red-400", r.textContent = `${e.length} error${e.length > 1 ? "s" : ""}`, r.setAttribute("data-block-error-badge", "true"), n.querySelector(".flex")?.appendChild(r);
   }
-  for (const n of e) {
-    const o = t.querySelector(`[name="${n.field}"], [data-block-field-name="${n.field}"]`);
+  for (const r of e) {
+    const o = t.querySelector(`[name="${r.field}"], [data-block-field-name="${r.field}"]`);
     if (o) {
       o.classList.add("border-red-500", "focus:ring-red-500");
-      const l = o.closest("[data-component]");
-      if (l) {
-        const m = document.createElement("p");
-        m.className = "block-field-error text-xs text-red-600 mt-1 dark:text-red-400", m.textContent = n.message, m.setAttribute("data-block-field-error", "true"), l.appendChild(m);
+      const a = o.closest("[data-component]");
+      if (a) {
+        const i = document.createElement("p");
+        i.className = "block-field-error text-xs text-red-600 mt-1 dark:text-red-400", i.textContent = r.message, i.setAttribute("data-block-field-error", "true"), a.appendChild(i);
       }
     }
   }
 }
-function qe(t) {
+function et(t) {
   t.classList.remove("block-item--invalid"), t.dataset.blockValid = "true", t.querySelectorAll("[data-block-error-badge]").forEach((e) => e.remove()), t.querySelectorAll("[data-block-field-error]").forEach((e) => e.remove()), t.querySelectorAll(".border-red-500").forEach((e) => {
     e.classList.remove("border-red-500", "focus:ring-red-500");
   });
 }
-function we(t, e) {
-  for (const r of e) {
-    const n = t.querySelector(`[name="${r}"], [data-block-field-name="${r}"]`);
-    if (!n) continue;
-    n.setAttribute("data-block-required", "true");
-    const o = n.closest("[data-component]")?.querySelector("label") ?? n.closest("label");
+function tt(t, e) {
+  for (const n of e) {
+    const r = t.querySelector(`[name="${n}"], [data-block-field-name="${n}"]`);
+    if (!r) continue;
+    r.setAttribute("data-block-required", "true");
+    const o = r.closest("[data-component]")?.querySelector("label") ?? r.closest("label");
     if (o && !o.querySelector("[data-required-indicator]")) {
-      const l = document.createElement("span");
-      l.className = "block-required-indicator text-red-500 ml-0.5", l.textContent = " *", l.setAttribute("data-required-indicator", "true"), l.setAttribute("aria-hidden", "true"), o.appendChild(l);
+      const a = document.createElement("span");
+      a.className = "block-required-indicator text-red-500 ml-0.5", a.textContent = " *", a.setAttribute("data-required-indicator", "true"), a.setAttribute("aria-hidden", "true"), o.appendChild(a);
     }
   }
 }
-function G(t, e) {
-  const r = [];
+function ie(t, e) {
+  const n = [];
   if (!Array.isArray(t) || !Array.isArray(e)) return {
     hasConflicts: !1,
     conflicts: [],
@@ -249,102 +384,102 @@ function G(t, e) {
     legacyCount: Array.isArray(e) ? e.length : 0
   };
   t.length, e.length;
-  const n = Math.max(t.length, e.length);
-  for (let o = 0; o < n; o++) {
-    const l = t[o] || {}, m = e[o] || {}, v = l._type || m._type || `block_${o}`, E = /* @__PURE__ */ new Set([...Object.keys(l), ...Object.keys(m)]);
-    for (const A of E) {
+  const r = Math.max(t.length, e.length);
+  for (let o = 0; o < r; o++) {
+    const a = t[o] || {}, i = e[o] || {}, b = a._type || i._type || `block_${o}`, x = /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(i)]);
+    for (const A of x) {
       if (A.startsWith("_")) continue;
-      const L = l[A], c = m[A];
-      F(L, c) || r.push({
+      const q = a[A], s = i[A];
+      j(q, s) || n.push({
         blockIndex: o,
-        blockType: v,
+        blockType: b,
         field: A,
-        embeddedValue: L,
-        legacyValue: c
+        embeddedValue: q,
+        legacyValue: s
       });
     }
   }
   return {
-    hasConflicts: r.length > 0 || t.length !== e.length,
-    conflicts: r,
+    hasConflicts: n.length > 0 || t.length !== e.length,
+    conflicts: n,
     embeddedCount: t.length,
     legacyCount: e.length
   };
 }
-function F(t, e) {
+function j(t, e) {
   if (t === e) return !0;
   if (t == null || e == null) return t === e;
   if (typeof t != typeof e) return !1;
   if (Array.isArray(t) && Array.isArray(e))
-    return t.length !== e.length ? !1 : t.every((r, n) => F(r, e[n]));
+    return t.length !== e.length ? !1 : t.every((n, r) => j(n, e[r]));
   if (typeof t == "object") {
-    const r = Object.keys(t), n = Object.keys(e);
-    return r.length !== n.length ? !1 : r.every((o) => F(t[o], e[o]));
+    const n = Object.keys(t), r = Object.keys(e);
+    return n.length !== r.length ? !1 : n.every((o) => j(t[o], e[o]));
   }
   return !1;
 }
-function Ie(t) {
+function rt(t) {
   const e = document.createElement("div");
   e.className = "block-conflict-report border border-amber-200 bg-amber-50 rounded-lg p-4 mb-4 dark:bg-amber-900/20 dark:border-amber-700", e.setAttribute("data-block-conflict-report", "true");
-  const r = document.createElement("div");
-  r.className = "flex items-center gap-2 mb-3";
-  const n = document.createElement("span");
-  n.className = "text-amber-600 dark:text-amber-400", n.innerHTML = '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>';
+  const n = document.createElement("div");
+  n.className = "flex items-center gap-2 mb-3";
+  const r = document.createElement("span");
+  r.className = "text-amber-600 dark:text-amber-400", r.innerHTML = '<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>';
   const o = document.createElement("span");
-  o.className = "font-medium text-amber-800 dark:text-amber-200", o.textContent = "Block Conflicts Detected", r.appendChild(n), r.appendChild(o), e.appendChild(r);
-  const l = document.createElement("p");
-  if (l.className = "text-sm text-amber-700 dark:text-amber-300 mb-3", l.textContent = `Embedded blocks (${t.embeddedCount}) differ from legacy blocks (${t.legacyCount}). Embedded blocks are authoritative.`, e.appendChild(l), t.conflicts.length > 0) {
-    const E = document.createElement("details");
-    E.className = "text-sm";
+  o.className = "font-medium text-amber-800 dark:text-amber-200", o.textContent = "Block Conflicts Detected", n.appendChild(r), n.appendChild(o), e.appendChild(n);
+  const a = document.createElement("p");
+  if (a.className = "text-sm text-amber-700 dark:text-amber-300 mb-3", a.textContent = `Embedded blocks (${t.embeddedCount}) differ from legacy blocks (${t.legacyCount}). Embedded blocks are authoritative.`, e.appendChild(a), t.conflicts.length > 0) {
+    const x = document.createElement("details");
+    x.className = "text-sm";
     const A = document.createElement("summary");
-    A.className = "cursor-pointer text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 font-medium", A.textContent = `View ${t.conflicts.length} field conflict${t.conflicts.length > 1 ? "s" : ""}`, E.appendChild(A);
-    const L = document.createElement("ul");
-    L.className = "mt-2 space-y-1 pl-4";
-    for (const c of t.conflicts.slice(0, 10)) {
+    A.className = "cursor-pointer text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 font-medium", A.textContent = `View ${t.conflicts.length} field conflict${t.conflicts.length > 1 ? "s" : ""}`, x.appendChild(A);
+    const q = document.createElement("ul");
+    q.className = "mt-2 space-y-1 pl-4";
+    for (const s of t.conflicts.slice(0, 10)) {
       const T = document.createElement("li");
-      T.className = "text-amber-700 dark:text-amber-300", T.innerHTML = `<span class="font-mono text-xs">${c.blockType}[${c.blockIndex}].${c.field}</span>: <span class="text-green-600 dark:text-green-400">embedded</span> vs <span class="text-red-600 dark:text-red-400">legacy</span>`, L.appendChild(T);
+      T.className = "text-amber-700 dark:text-amber-300", T.innerHTML = `<span class="font-mono text-xs">${s.blockType}[${s.blockIndex}].${s.field}</span>: <span class="text-green-600 dark:text-green-400">embedded</span> vs <span class="text-red-600 dark:text-red-400">legacy</span>`, q.appendChild(T);
     }
     if (t.conflicts.length > 10) {
-      const c = document.createElement("li");
-      c.className = "text-amber-600 dark:text-amber-400 italic", c.textContent = `...and ${t.conflicts.length - 10} more`, L.appendChild(c);
+      const s = document.createElement("li");
+      s.className = "text-amber-600 dark:text-amber-400 italic", s.textContent = `...and ${t.conflicts.length - 10} more`, q.appendChild(s);
     }
-    E.appendChild(L), e.appendChild(E);
+    x.appendChild(q), e.appendChild(x);
   }
-  const m = document.createElement("div");
-  m.className = "mt-3 flex gap-2";
-  const v = document.createElement("button");
-  return v.type = "button", v.className = "text-xs px-3 py-1 rounded border border-amber-300 text-amber-700 hover:bg-amber-100 dark:border-amber-600 dark:text-amber-300 dark:hover:bg-amber-900/40", v.textContent = "Dismiss", v.addEventListener("click", () => e.remove()), m.appendChild(v), e.appendChild(m), e;
+  const i = document.createElement("div");
+  i.className = "mt-3 flex gap-2";
+  const b = document.createElement("button");
+  return b.type = "button", b.className = "text-xs px-3 py-1 rounded border border-amber-300 text-amber-700 hover:bg-amber-100 dark:border-amber-600 dark:text-amber-300 dark:hover:bg-amber-900/40", b.textContent = "Dismiss", b.addEventListener("click", () => e.remove()), i.appendChild(b), e.appendChild(i), e;
 }
-function Q(t, e) {
+function de(t, e) {
   if (t.querySelector("[data-block-conflict-report]")?.remove(), !e.hasConflicts) return;
-  const r = Ie(e), n = t.querySelector("[data-block-list]");
-  n ? n.parentElement?.insertBefore(r, n) : t.insertBefore(r, t.firstChild);
+  const n = rt(e), r = t.querySelector("[data-block-list]");
+  r ? r.parentElement?.insertBefore(n, r) : t.insertBefore(n, t.firstChild);
 }
-function Te() {
+function nt() {
   const t = document.createElement("div");
   return t.className = "block-drop-indicator", t.setAttribute("data-block-drop-indicator", "true"), t.setAttribute("aria-hidden", "true"), t;
 }
-function X(t, e, r) {
+function ue(t, e, n) {
   I(t);
-  const n = Te();
-  return e ? r === "before" ? e.parentElement?.insertBefore(n, e) : e.parentElement?.insertBefore(n, e.nextSibling) : t.appendChild(n), n;
+  const r = nt();
+  return e ? n === "before" ? e.parentElement?.insertBefore(r, e) : e.parentElement?.insertBefore(r, e.nextSibling) : t.appendChild(r), r;
 }
 function I(t) {
   t.querySelectorAll("[data-block-drop-indicator]").forEach((e) => e.remove());
 }
-function D(t, e, r) {
-  const n = Array.from(t.querySelectorAll("[data-block-item]"));
-  for (const o of n) {
-    if (o === r) continue;
-    const l = o.getBoundingClientRect();
-    if (e >= l.top && e <= l.bottom) return {
+function F(t, e, n) {
+  const r = Array.from(t.querySelectorAll("[data-block-item]"));
+  for (const o of r) {
+    if (o === n) continue;
+    const a = o.getBoundingClientRect();
+    if (e >= a.top && e <= a.bottom) return {
       item: o,
-      position: e < l.top + l.height / 2 ? "before" : "after"
+      position: e < a.top + a.height / 2 ? "before" : "after"
     };
   }
-  if (n.length > 0) {
-    const o = n[n.length - 1];
-    if (o !== r && e > o.getBoundingClientRect().bottom)
+  if (r.length > 0) {
+    const o = r[r.length - 1];
+    if (o !== n && e > o.getBoundingClientRect().bottom)
       return {
         item: o,
         position: "after"
@@ -352,15 +487,15 @@ function D(t, e, r) {
   }
   return null;
 }
-function Z(t, e) {
-  const r = Array.from(t.querySelectorAll("[data-block-item]")), n = /* @__PURE__ */ new Map();
-  r.forEach((o) => {
-    n.set(o, o.getBoundingClientRect());
-  }), t.offsetHeight, r.forEach((o) => {
-    const l = n.get(o);
-    if (!l) return;
-    const m = o.getBoundingClientRect(), v = l.top - m.top;
-    Math.abs(v) < 1 || o.animate([{ transform: `translateY(${v}px)` }, { transform: "translateY(0)" }], {
+function fe(t, e) {
+  const n = Array.from(t.querySelectorAll("[data-block-item]")), r = /* @__PURE__ */ new Map();
+  n.forEach((o) => {
+    r.set(o, o.getBoundingClientRect());
+  }), t.offsetHeight, n.forEach((o) => {
+    const a = r.get(o);
+    if (!a) return;
+    const i = o.getBoundingClientRect(), b = a.top - i.top;
+    Math.abs(b) < 1 || o.animate([{ transform: `translateY(${b}px)` }, { transform: "translateY(0)" }], {
       duration: 200,
       easing: "ease-out"
     });
@@ -375,274 +510,279 @@ function Z(t, e) {
     easing: "ease-out"
   });
 }
-function Ne() {
+function ot() {
   const t = document.getElementById("block-editor-live-region");
   if (t) return t;
   const e = document.createElement("div");
   return e.id = "block-editor-live-region", e.setAttribute("aria-live", "polite"), e.setAttribute("aria-atomic", "true"), e.className = "sr-only", e.style.cssText = "position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;", document.body.appendChild(e), e;
 }
-function B(t) {
-  const e = Ne();
+function L(t) {
+  const e = ot();
   e.textContent = "", requestAnimationFrame(() => {
     e.textContent = t;
   });
 }
-function N(t, e) {
-  const r = Array.from(t.querySelectorAll("[data-block-item]")), n = r.indexOf(e) + 1, o = r.length;
+function $(t, e) {
+  const n = Array.from(t.querySelectorAll("[data-block-item]")), r = n.indexOf(e) + 1, o = n.length;
   return {
     label: e.querySelector("[data-block-header] span")?.textContent || e.dataset.blockType || "Block",
-    position: n,
+    position: r,
     total: o
   };
 }
-function $e(t, e, r = 50, n = 10) {
+function at(t, e, n = 50, r = 10) {
   const o = () => {
     if (!e.dragging) {
       e.scrollInterval && (clearInterval(e.scrollInterval), e.scrollInterval = null);
       return;
     }
-    const l = t.getBoundingClientRect(), m = e.touchCurrentY;
-    m < l.top + r ? t.scrollTop -= n : m > l.bottom - r && (t.scrollTop += n);
+    const a = t.getBoundingClientRect(), i = e.touchCurrentY;
+    i < a.top + n ? t.scrollTop -= r : i > a.bottom - n && (t.scrollTop += r);
   };
   e.scrollInterval || (e.scrollInterval = window.setInterval(o, 16));
 }
-function De(t, e) {
-  const r = t.querySelectorAll('[name="_type"], [data-block-type-input]');
-  if (r.length === 0) {
-    const n = document.createElement("input");
-    n.type = "hidden", n.name = "_type", n.value = e, n.readOnly = !0, n.setAttribute("data-block-type-input", "true"), n.setAttribute("data-block-ignore", "true"), t.appendChild(n);
+function lt(t, e) {
+  const n = t.querySelectorAll('[name="_type"], [data-block-type-input]');
+  if (n.length === 0) {
+    const r = document.createElement("input");
+    r.type = "hidden", r.name = "_type", r.value = e, r.readOnly = !0, r.disabled = !0, r.setAttribute("data-block-type-input", "true"), r.setAttribute("data-block-ignore", "true"), t.appendChild(r);
     return;
   }
-  r.forEach((n) => {
-    n.setAttribute("data-block-type-input", "true"), n.setAttribute("data-block-ignore", "true"), n instanceof HTMLInputElement ? (n.value = e, n.readOnly = !0) : n instanceof HTMLSelectElement ? (Array.from(n.options).forEach((l) => {
-      l.selected = l.value === e;
-    }), n.disabled = !0) : (n.value = e, n.readOnly = !0);
-    const o = n.closest("[data-component]");
+  n.forEach((r) => {
+    r.setAttribute("data-block-type-input", "true"), r.setAttribute("data-block-ignore", "true"), r.disabled = !0, r instanceof HTMLInputElement ? (r.value = e, r.readOnly = !0) : r instanceof HTMLSelectElement ? Array.from(r.options).forEach((a) => {
+      a.selected = a.value === e;
+    }) : (r.value = e, r.readOnly = !0);
+    const o = r.closest("[data-component]");
     o && o.classList.add("hidden");
   });
 }
-function Me(t, e) {
-  const r = t.querySelectorAll('[name="_schema"], [data-block-schema-input]');
-  if (r.length === 0) {
-    const n = document.createElement("input");
-    n.type = "hidden", n.name = "_schema", n.value = e, n.setAttribute("data-block-schema-input", "true"), n.setAttribute("data-block-ignore", "true"), t.appendChild(n);
+function ct(t, e) {
+  const n = t.querySelectorAll('[name="_schema"], [data-block-schema-input]');
+  if (n.length === 0) {
+    const r = document.createElement("input");
+    r.type = "hidden", r.name = "_schema", r.value = e, r.disabled = !0, r.setAttribute("data-block-schema-input", "true"), r.setAttribute("data-block-ignore", "true"), t.appendChild(r);
     return;
   }
-  r.forEach((n) => {
-    n.setAttribute("data-block-schema-input", "true"), n.setAttribute("data-block-ignore", "true"), n.value = e, n.readOnly = !0;
-    const o = n.closest("[data-component]");
+  n.forEach((r) => {
+    r.setAttribute("data-block-schema-input", "true"), r.setAttribute("data-block-ignore", "true"), r.value = e, r.readOnly = !0, r.disabled = !0;
+    const o = r.closest("[data-component]");
     o && o.classList.add("hidden");
   });
 }
-function He(t) {
-  const e = be(t);
+function st(t) {
+  const e = He(t);
   if (!e) return;
-  const r = ne(t), n = se(t, r), o = t.dataset.blockField || e.output.name, l = re(t.dataset.blockSortable), m = r.sortable ?? l ?? !1, v = r.allowDrag ?? m, E = r.addLabel || e.addButton?.dataset.blockAddLabel || "Add block", A = r.emptyLabel || e.emptyState?.dataset.blockEmptyLabel || "No blocks added yet.", L = r.validateOnInput ?? !0;
-  e.addButton && (e.addButton.textContent = E), e.emptyState && (e.emptyState.textContent = A);
-  const c = e.list, T = e.output, O = () => {
-    const a = Array.from(c.querySelectorAll("[data-block-item]"));
+  const n = be(t), r = we(t, n), o = t.dataset.blockField || e.output.name, a = he(t.dataset.blockSortable), i = n.sortable ?? a ?? !1, b = n.allowDrag ?? i, x = n.addLabel || e.addButton?.dataset.blockAddLabel || "Add block", A = n.emptyLabel || e.emptyState?.dataset.blockEmptyLabel || "No blocks added yet.", q = n.validateOnInput ?? !0;
+  e.addButton && (e.addButton.textContent = x), e.emptyState && (e.emptyState.textContent = A);
+  const s = e.list, T = e.output, H = /* @__PURE__ */ new WeakMap(), Q = W(T.value, T.value.trim() || []), Le = Q === null || Array.isArray(Q) ? "[]" : T.value, X = () => {
+    const l = Array.from(s.querySelectorAll("[data-block-item]"));
     let u = !1;
-    const d = a.map((f) => {
-      const s = z(f), b = f.dataset.blockType || s._type || "";
-      b && (s._type = b);
-      const x = f.dataset.blockSchema || s._schema;
-      if (x) s._schema = x;
+    const f = l.map((v) => {
+      if (H.has(v)) return H.get(v);
+      const c = se(v), m = v.dataset.blockType || c._type || "";
+      m && (c._type = m);
+      const g = v.dataset.blockSchema || c._schema;
+      if (g) c._schema = g;
       else {
-        const i = n.get(b);
-        i?.schemaVersion && (s._schema = i.schemaVersion);
+        const d = M(r, m);
+        d?.schemaVersion && (c._schema = d.schemaVersion);
       }
-      if (L) {
-        const i = n.get(b);
-        if (i) {
-          const g = Le(f, i);
-          Be(f, g), g.length > 0 && (u = !0);
+      if (q) {
+        const d = M(r, m);
+        if (d) {
+          const h = Xe(v, d);
+          Ze(v, h), h.length > 0 && (u = !0);
         }
       }
-      return s;
+      return c;
     });
-    T.value = JSON.stringify(d), t.dataset.blockEditorValid = u ? "false" : "true";
-  }, de = () => {
-    Array.from(c.querySelectorAll("[data-block-item]")).forEach((a, u) => {
-      a.querySelectorAll("input, select, textarea").forEach((d) => {
-        if (d.dataset.blockIgnore === "true" || d.hasAttribute("data-block-ignore")) return;
-        const f = d.getAttribute("data-block-field-name") || d.name;
-        f && (d.hasAttribute("data-block-field-name") || d.setAttribute("data-block-field-name", f), d.name = ge(o, u, f));
+    T.value = l.length > 0 ? JSON.stringify(f) : Le, t.dataset.blockEditorValid = u ? "false" : "true";
+  }, Be = () => {
+    const l = Array.from(s.querySelectorAll("[data-block-item]")), u = s.querySelectorAll('input[type="radio"]:checked');
+    l.forEach((f, v) => {
+      Je(f), f.querySelectorAll("input, select, textarea").forEach((c) => {
+        const m = c.matches(me) ? null : ve(c);
+        m && (c.setAttribute("data-block-field-name", m), c.name = Fe(o, v, m));
       });
+    }), u.forEach((f) => {
+      f.checked = !0;
     });
-  }, ue = () => {
+  }, Te = () => {
     if (!e.emptyState) return;
-    const a = c.querySelector("[data-block-item]");
-    e.emptyState.classList.toggle("hidden", !!a);
+    const l = s.querySelector("[data-block-item]");
+    e.emptyState.classList.toggle("hidden", !!l);
   }, S = () => {
-    de(), O(), ue();
-  }, R = t.closest("form");
-  R && R.addEventListener("submit", () => {
-    O();
+    Be(), X(), Te();
+  }, Z = t.closest("form");
+  Z && Z.addEventListener("submit", () => {
+    X();
   });
-  const fe = (a, u) => {
-    a.querySelectorAll("input, select, textarea").forEach((d) => {
-      const f = d.getAttribute("data-block-field-name") || d.name;
-      if (!f) return;
-      const s = oe(u, f);
-      s !== void 0 && Ee(d, s);
-    });
-  }, Y = (a, u) => {
-    const d = Se(a, u, r.schemaVersionPattern), f = document.createElement("div");
-    f.className = "border border-gray-200 rounded-lg bg-white shadow-sm dark:bg-slate-900 dark:border-gray-700", f.setAttribute("data-block-item", "true"), f.dataset.blockType = a.type, m && f.setAttribute("draggable", "true");
-    const s = document.createElement("div");
-    s.className = "flex flex-wrap items-center justify-between gap-2 p-3 border-b border-gray-200 dark:border-gray-700", s.setAttribute("data-block-header", "true");
-    const b = document.createElement("div");
-    b.className = "flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white";
-    const x = document.createElement("span");
-    x.className = "inline-flex items-center justify-center h-6 min-w-[1.5rem] px-2 text-xs font-semibold uppercase rounded-full bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-200", x.textContent = a.icon || a.label.slice(0, 1).toUpperCase();
-    const i = document.createElement("span");
-    i.textContent = a.label;
-    const g = document.createElement("span");
-    g.className = "text-xs text-gray-500 dark:text-gray-400", g.textContent = a.type;
+  const R = (l, u) => {
+    const f = Qe(l, u, n.schemaVersionPattern), v = typeof u?._type == "string" ? u._type : l.type, c = document.createElement("div");
+    c.className = "border border-gray-200 rounded-lg bg-white shadow-sm dark:bg-slate-900 dark:border-gray-700", c.setAttribute("data-block-item", "true"), c.dataset.blockType = v, i && c.setAttribute("draggable", "true");
+    const m = document.createElement("div");
+    m.className = "flex flex-wrap items-center justify-between gap-2 p-3 border-b border-gray-200 dark:border-gray-700", m.setAttribute("data-block-header", "true");
+    const g = document.createElement("div");
+    g.className = "flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white";
+    const d = document.createElement("span");
+    d.className = "inline-flex items-center justify-center h-6 min-w-[1.5rem] px-2 text-xs font-semibold uppercase rounded-full bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-200", d.textContent = l.icon || l.label.slice(0, 1).toUpperCase();
+    const h = document.createElement("span");
+    h.textContent = l.label;
     const p = document.createElement("span");
-    p.className = "block-schema-badge inline-flex items-center text-xs font-mono text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded dark:bg-blue-900/20 dark:text-blue-400", p.textContent = d, p.setAttribute("data-block-schema-badge", "true"), b.appendChild(x), b.appendChild(i), b.appendChild(g), b.appendChild(p);
+    p.className = "text-xs text-gray-500 dark:text-gray-400", p.textContent = l.type;
+    const E = document.createElement("span");
+    E.className = "block-schema-badge inline-flex items-center text-xs font-mono text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded dark:bg-blue-900/20 dark:text-blue-400", E.textContent = f, E.setAttribute("data-block-schema-badge", "true"), g.appendChild(d), g.appendChild(h), g.appendChild(p), g.appendChild(E);
     const y = document.createElement("div");
-    if (y.className = "flex items-center gap-2", m) {
-      const q = document.createElement("button");
-      q.type = "button", q.className = "text-xs text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white", q.textContent = "Up", q.setAttribute("data-block-move-up", "true");
-      const $ = document.createElement("button");
-      $.type = "button", $.className = "text-xs text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white", $.textContent = "Down", $.setAttribute("data-block-move-down", "true"), y.appendChild(q), y.appendChild($);
+    if (y.className = "flex items-center gap-2", i) {
+      const B = document.createElement("button");
+      B.type = "button", B.className = "text-xs text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white", B.textContent = "Up", B.setAttribute("data-block-move-up", "true");
+      const D = document.createElement("button");
+      D.type = "button", D.className = "text-xs text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white", D.textContent = "Down", D.setAttribute("data-block-move-down", "true"), y.appendChild(B), y.appendChild(D);
     }
     const k = document.createElement("button");
     k.type = "button", k.className = "text-xs text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white", k.textContent = "Collapse", k.setAttribute("data-block-collapse", "true");
-    const h = document.createElement("button");
-    if (h.type = "button", h.className = "text-xs text-red-600 hover:text-red-700", h.textContent = "Remove", h.setAttribute("data-block-remove", "true"), y.appendChild(k), y.appendChild(h), m) {
-      const q = document.createElement("span");
-      q.className = "text-xs text-gray-400 cursor-move", q.textContent = "Drag", q.setAttribute("data-block-drag-handle", "true"), y.appendChild(q);
+    const C = document.createElement("button");
+    if (C.type = "button", C.className = "text-xs text-red-600 hover:text-red-700", C.textContent = "Remove", C.setAttribute("data-block-remove", "true"), y.appendChild(k), y.appendChild(C), i) {
+      const B = document.createElement("span");
+      B.className = "text-xs text-gray-400 cursor-move", B.textContent = "Drag", B.setAttribute("data-block-drag-handle", "true"), y.appendChild(B);
     }
-    s.appendChild(b), s.appendChild(y);
-    const C = document.createElement("div");
-    C.className = "p-4 space-y-4", C.setAttribute("data-block-body", "true");
-    const w = a.template.content.cloneNode(!0);
-    C.appendChild(w), f.appendChild(s), f.appendChild(C), De(f, a.type), Me(f, d), f.dataset.blockSchema = d, u && (fe(f, u), Ae(f, u));
-    const U = a.requiredFields || [];
-    return U.length > 0 && we(C, U), (a.collapsed ?? !1) && (C.classList.add("hidden"), f.dataset.blockCollapsed = "true", k.textContent = "Expand"), f;
-  }, _ = (a, u) => {
-    const d = n.get(a);
-    if (!d) return;
-    const f = Y(d, u);
-    c.appendChild(f), S();
-  }, j = e.addButton, M = e.addSelect;
-  if (j && M && j.addEventListener("click", () => {
-    const a = M.value.trim();
-    a && (_(a), M.value = "");
-  }), t.addEventListener("click", (a) => {
-    const u = a.target;
+    m.appendChild(g), m.appendChild(y);
+    const w = document.createElement("div");
+    w.className = "p-4 space-y-4", w.setAttribute("data-block-body", "true"), w.appendChild(ye(l.template)), c.appendChild(m), c.appendChild(w), lt(c, v), ct(c, f), c.dataset.blockSchema = f, u && Ce(c, u);
+    const ne = l.requiredFields || [];
+    return ne.length > 0 && tt(w, ne), (l.collapsed ?? !1) && (w.classList.add("hidden"), c.dataset.blockCollapsed = "true", k.textContent = "Expand"), c;
+  }, V = (l, u) => {
+    const f = M(r, l);
+    if (!f) return;
+    const v = R(f, u);
+    s.appendChild(v), S();
+  };
+  J.set(t, V);
+  const Ie = (l, u) => {
+    const f = R(Ge(l), u);
+    u._schema || f.querySelector("[data-block-schema-badge]")?.remove(), H.set(f, u), s.appendChild(f), S();
+  }, ee = e.addButton, _ = e.addSelect;
+  if (ee && _ && ee.addEventListener("click", () => {
+    const l = _.value.trim();
+    l && (V(l), _.value = "");
+  }), t.addEventListener("click", (l) => {
+    const u = l.target;
     if (!(u instanceof HTMLElement)) return;
-    const d = u.closest("[data-block-item]");
-    if (d) {
-      if (u.closest("[data-block-remove]")) {
-        d.remove(), S();
-        return;
-      }
-      if (u.closest("[data-block-collapse]")) {
-        const f = d.querySelector("[data-block-body]");
-        if (f) {
-          const s = f.classList.toggle("hidden");
-          d.dataset.blockCollapsed = s ? "true" : "false";
-          const b = u.closest("[data-block-collapse]");
-          b && (b.textContent = s ? "Expand" : "Collapse");
-        }
-        return;
-      }
-      if (u.closest("[data-block-move-up]")) {
-        const f = d.previousElementSibling;
-        f && c.insertBefore(d, f), S();
-        return;
-      }
-      if (u.closest("[data-block-move-down]")) {
-        const f = d.nextElementSibling;
-        f && c.insertBefore(f, d), S();
-        return;
-      }
+    const f = u.closest("[data-block-item]");
+    if (!f) return;
+    const v = u.closest("[data-formgen-array-action]");
+    if (v) {
+      Pe(v), S();
+      return;
     }
-  }), t.addEventListener("input", (a) => {
-    const u = a.target;
+    if (u.closest("[data-block-remove]")) {
+      f.remove(), S();
+      return;
+    }
+    if (u.closest("[data-block-collapse]")) {
+      const c = f.querySelector("[data-block-body]");
+      if (c) {
+        const m = c.classList.toggle("hidden");
+        f.dataset.blockCollapsed = m ? "true" : "false";
+        const g = u.closest("[data-block-collapse]");
+        g && (g.textContent = m ? "Expand" : "Collapse");
+      }
+      return;
+    }
+    if (u.closest("[data-block-move-up]")) {
+      const c = f.previousElementSibling;
+      c && s.insertBefore(f, c), S();
+      return;
+    }
+    if (u.closest("[data-block-move-down]")) {
+      const c = f.nextElementSibling;
+      c && s.insertBefore(c, f), S();
+      return;
+    }
+  }), t.addEventListener("input", (l) => {
+    const u = l.target;
     !(u instanceof HTMLElement) || !u.closest("[data-block-item]") || S();
-  }), t.addEventListener("change", (a) => {
-    const u = a.target;
+  }), t.addEventListener("change", (l) => {
+    const u = l.target;
     !(u instanceof HTMLElement) || !u.closest("[data-block-item]") || S();
-  }), m && v) {
-    const a = r.dragFromHeader ?? !0, u = r.enableTouch ?? !0, d = r.enableAnimations ?? !0, f = r.enableCrossEditor ?? !1, s = {
+  }), t.addEventListener("invalid", (l) => {
+    l.target.closest('[data-block-collapsed="true"]')?.querySelector("[data-block-collapse]")?.click();
+  }, !0), i && b) {
+    const l = n.dragFromHeader ?? !0, u = n.enableTouch ?? !0, f = n.enableAnimations ?? !0, v = n.enableCrossEditor ?? !1, c = {
       dragging: null,
       placeholder: null,
       touchStartY: 0,
       touchCurrentY: 0,
       scrollInterval: null,
       originalIndex: -1
-    }, b = (i) => i.closest("[data-block-drag-handle]") ? !0 : a && i.closest("[data-block-header]") ? !i.closest("button, input, select, textarea") : !1, x = (i) => Array.from(c.querySelectorAll("[data-block-item]")).indexOf(i);
-    if (c.addEventListener("dragstart", (i) => {
-      const g = i.target;
-      if (!(g instanceof HTMLElement)) return;
-      if (!b(g)) {
-        i.preventDefault();
+    }, m = (d) => d.closest("[data-block-drag-handle]") ? !0 : l && d.closest("[data-block-header]") ? !d.closest("button, input, select, textarea") : !1, g = (d) => Array.from(s.querySelectorAll("[data-block-item]")).indexOf(d);
+    if (s.addEventListener("dragstart", (d) => {
+      const h = d.target;
+      if (!(h instanceof HTMLElement)) return;
+      if (!m(h)) {
+        d.preventDefault();
         return;
       }
-      const p = g.closest("[data-block-item]");
+      const p = h.closest("[data-block-item]");
       if (!p) return;
-      if (s.dragging = p, s.originalIndex = x(p), p.classList.add("block-item--dragging"), i.dataTransfer) {
-        if (i.dataTransfer.effectAllowed = "move", i.dataTransfer.setData("text/plain", "block"), f) {
-          const h = {
-            ...z(p),
+      if (c.dragging = p, c.originalIndex = g(p), p.classList.add("block-item--dragging"), d.dataTransfer) {
+        if (d.dataTransfer.effectAllowed = "move", d.dataTransfer.setData("text/plain", "block"), v) {
+          const k = H.get(p) ?? {
+            ...se(p),
             _type: p.dataset.blockType || "",
             _schema: p.dataset.blockSchema || ""
           };
-          i.dataTransfer.setData("application/x-block", JSON.stringify(h));
+          d.dataTransfer.setData("application/x-block", JSON.stringify(k));
         }
-        const k = p.cloneNode(!0);
-        k.style.cssText = "position: absolute; top: -9999px; left: -9999px; opacity: 0.8; transform: rotate(2deg);", document.body.appendChild(k), i.dataTransfer.setDragImage(k, 20, 20), requestAnimationFrame(() => k.remove());
+        const y = p.cloneNode(!0);
+        y.style.cssText = "position: absolute; top: -9999px; left: -9999px; opacity: 0.8; transform: rotate(2deg);", document.body.appendChild(y), d.dataTransfer.setDragImage(y, 20, 20), requestAnimationFrame(() => y.remove());
       }
-      const y = N(c, p);
-      B(`Dragging ${y.label} from position ${y.position} of ${y.total}. Use arrow keys to move.`);
-    }), c.addEventListener("dragover", (i) => {
-      i.preventDefault(), i.dataTransfer && (i.dataTransfer.dropEffect = "move");
-      const g = i.clientY, p = D(c, g, s.dragging || void 0);
-      p ? X(c, p.item, p.position) : I(c);
-    }), c.addEventListener("dragenter", (i) => {
-      i.preventDefault();
-    }), c.addEventListener("dragleave", (i) => {
-      const g = i.relatedTarget;
-      (!g || !c.contains(g)) && I(c);
-    }), c.addEventListener("drop", (i) => {
-      i.preventDefault(), I(c);
-      const g = i.clientY, p = D(c, g, s.dragging || void 0);
-      if (!s.dragging && f && i.dataTransfer) {
-        const y = i.dataTransfer.getData("application/x-block");
-        if (y) try {
-          const k = JSON.parse(y), h = k._type;
-          if (h && n.has(h)) {
-            const C = n.get(h), w = Y(C, k);
-            p ? p.position === "before" ? c.insertBefore(w, p.item) : c.insertBefore(w, p.item.nextSibling) : c.appendChild(w), S(), B(`Block ${h} added from another editor`);
+      const E = $(s, p);
+      L(`Dragging ${E.label} from position ${E.position} of ${E.total}. Use arrow keys to move.`);
+    }), s.addEventListener("dragover", (d) => {
+      d.preventDefault(), d.dataTransfer && (d.dataTransfer.dropEffect = "move");
+      const h = d.clientY, p = F(s, h, c.dragging || void 0);
+      p ? ue(s, p.item, p.position) : I(s);
+    }), s.addEventListener("dragenter", (d) => {
+      d.preventDefault();
+    }), s.addEventListener("dragleave", (d) => {
+      const h = d.relatedTarget;
+      (!h || !s.contains(h)) && I(s);
+    }), s.addEventListener("drop", (d) => {
+      d.preventDefault(), I(s);
+      const h = d.clientY, p = F(s, h, c.dragging || void 0);
+      if (!c.dragging && v && d.dataTransfer) {
+        const E = d.dataTransfer.getData("application/x-block");
+        if (E) try {
+          const y = JSON.parse(E), k = y._type, C = k && M(r, k);
+          if (C) {
+            const w = R(C, y);
+            p ? p.position === "before" ? s.insertBefore(w, p.item) : s.insertBefore(w, p.item.nextSibling) : s.appendChild(w), S(), L(`Block ${k} added from another editor`);
           }
         } catch {
         }
         return;
       }
-      if (s.dragging && (p && (p.position === "before" ? c.insertBefore(s.dragging, p.item) : c.insertBefore(s.dragging, p.item.nextSibling)), d && Z(c, s.dragging), x(s.dragging) !== s.originalIndex)) {
-        const y = N(c, s.dragging);
-        B(`${y.label} moved to position ${y.position} of ${y.total}`);
+      if (c.dragging && (p && (p.position === "before" ? s.insertBefore(c.dragging, p.item) : s.insertBefore(c.dragging, p.item.nextSibling)), f && fe(s, c.dragging), g(c.dragging) !== c.originalIndex)) {
+        const E = $(s, c.dragging);
+        L(`${E.label} moved to position ${E.position} of ${E.total}`);
       }
-    }), c.addEventListener("dragend", () => {
-      I(c), s.dragging && (s.dragging.classList.remove("block-item--dragging"), s.dragging = null), s.originalIndex = -1, S();
+    }), s.addEventListener("dragend", () => {
+      I(s), c.dragging && (c.dragging.classList.remove("block-item--dragging"), c.dragging = null), c.originalIndex = -1, S();
     }), u) {
-      let i = null, g = null, p = !1;
-      const y = 10;
-      c.addEventListener("touchstart", (k) => {
-        const h = k.touches[0], C = h.target;
-        if (!b(C)) return;
+      let d = null, h = null, p = !1;
+      const E = 10;
+      s.addEventListener("touchstart", (y) => {
+        const k = y.touches[0], C = k.target;
+        if (!m(C)) return;
         const w = C.closest("[data-block-item]");
-        w && (s.touchStartY = h.clientY, s.touchCurrentY = h.clientY, i = w, p = !1);
-      }, { passive: !0 }), c.addEventListener("touchmove", (k) => {
-        if (!i) return;
-        const h = k.touches[0];
-        if (s.touchCurrentY = h.clientY, !p) {
-          if (Math.abs(h.clientY - s.touchStartY) < y) return;
-          p = !0, g = i.cloneNode(!0), g.className = "block-item--touch-dragging", g.style.cssText = `
+        w && (c.touchStartY = k.clientY, c.touchCurrentY = k.clientY, d = w, p = !1);
+      }, { passive: !0 }), s.addEventListener("touchmove", (y) => {
+        if (!d) return;
+        const k = y.touches[0];
+        if (c.touchCurrentY = k.clientY, !p) {
+          if (Math.abs(k.clientY - c.touchStartY) < E) return;
+          p = !0, h = d.cloneNode(!0), h.className = "block-item--touch-dragging", h.style.cssText = `
             position: fixed;
             left: 0;
             right: 0;
@@ -652,137 +792,143 @@ function He(t) {
             opacity: 0.9;
             box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
             transform: scale(1.02);
-          `, document.body.appendChild(g), i.classList.add("block-item--placeholder"), s.dragging = i, s.originalIndex = x(i), B(`Dragging ${N(c, i).label}. Move finger to reposition.`);
+          `, document.body.appendChild(h), d.classList.add("block-item--placeholder"), c.dragging = d, c.originalIndex = g(d), L(`Dragging ${$(s, d).label}. Move finger to reposition.`);
         }
-        k.preventDefault(), g && (g.style.top = `${h.clientY - g.offsetHeight / 2}px`);
-        const C = D(c, h.clientY, i || void 0);
-        C ? X(c, C.item, C.position) : I(c), $e(c, s);
-      }, { passive: !1 }), c.addEventListener("touchend", () => {
-        if (s.scrollInterval && (clearInterval(s.scrollInterval), s.scrollInterval = null), I(c), g && (g.remove(), g = null), i && p) {
-          i.classList.remove("block-item--placeholder");
-          const k = D(c, s.touchCurrentY, i);
-          if (k && (k.position === "before" ? c.insertBefore(i, k.item) : c.insertBefore(i, k.item.nextSibling)), d && Z(c, i), x(i) !== s.originalIndex) {
-            const h = N(c, i);
-            B(`${h.label} moved to position ${h.position} of ${h.total}`);
+        y.preventDefault(), h && (h.style.top = `${k.clientY - h.offsetHeight / 2}px`);
+        const C = F(s, k.clientY, d || void 0);
+        C ? ue(s, C.item, C.position) : I(s), at(s, c);
+      }, { passive: !1 }), s.addEventListener("touchend", () => {
+        if (c.scrollInterval && (clearInterval(c.scrollInterval), c.scrollInterval = null), I(s), h && (h.remove(), h = null), d && p) {
+          d.classList.remove("block-item--placeholder");
+          const y = F(s, c.touchCurrentY, d);
+          if (y && (y.position === "before" ? s.insertBefore(d, y.item) : s.insertBefore(d, y.item.nextSibling)), f && fe(s, d), g(d) !== c.originalIndex) {
+            const k = $(s, d);
+            L(`${k.label} moved to position ${k.position} of ${k.total}`);
           }
           S();
         }
-        i = null, p = !1, s.dragging = null, s.originalIndex = -1;
-      }), c.addEventListener("touchcancel", () => {
-        s.scrollInterval && (clearInterval(s.scrollInterval), s.scrollInterval = null), I(c), g && (g.remove(), g = null), i && i.classList.remove("block-item--placeholder"), i = null, p = !1, s.dragging = null, s.originalIndex = -1;
+        d = null, p = !1, c.dragging = null, c.originalIndex = -1;
+      }), s.addEventListener("touchcancel", () => {
+        c.scrollInterval && (clearInterval(c.scrollInterval), c.scrollInterval = null), I(s), h && (h.remove(), h = null), d && d.classList.remove("block-item--placeholder"), d = null, p = !1, c.dragging = null, c.originalIndex = -1;
       });
     }
   }
   if (e.addSelect) {
-    const a = document.createElement("option");
-    a.value = "", a.textContent = "Select block type", e.addSelect.appendChild(a), n.forEach((u) => {
-      const d = document.createElement("option");
-      d.value = u.type, d.textContent = u.label, e.addSelect?.appendChild(d);
+    const l = document.createElement("option");
+    l.value = "", l.textContent = "Select block type", e.addSelect.appendChild(l), r.forEach((u) => {
+      const f = document.createElement("option");
+      f.value = u.type, f.textContent = u.label, e.addSelect?.appendChild(f);
     }), e.addSelect.value = "";
   }
-  t.addEventListener("keydown", (a) => {
-    const u = a.target;
+  t.addEventListener("keydown", (l) => {
+    const u = l.target;
     if (!(u instanceof HTMLElement)) return;
-    const d = u.closest("[data-block-item]");
-    if (!d) return;
-    const f = u.closest("[data-block-header]");
-    if (f)
-      switch (a.key) {
+    const f = u.closest("[data-block-item]");
+    if (!f) return;
+    const v = u.closest("[data-block-header]");
+    if (v)
+      switch (l.key) {
         case "Delete":
         case "Backspace":
-          a.shiftKey && (a.preventDefault(), d.remove(), S(), c.querySelector("[data-block-item] [data-block-header]")?.focus());
+          l.shiftKey && (l.preventDefault(), f.remove(), S(), s.querySelector("[data-block-item] [data-block-header]")?.focus());
           break;
         case "ArrowUp":
-          if (a.altKey && m) {
-            a.preventDefault();
-            const b = d.previousElementSibling;
-            if (b) {
-              c.insertBefore(d, b), S(), d.querySelector("[data-block-header]")?.focus();
-              const x = N(c, d);
-              B(`${x.label} moved to position ${x.position} of ${x.total}`);
-            } else B("Already at the top");
-          } else if (!a.altKey) {
-            a.preventDefault();
-            const b = d.previousElementSibling?.querySelector("[data-block-header]");
-            b ? b.focus() : B("At the first block");
+          if (l.altKey && i) {
+            l.preventDefault();
+            const m = f.previousElementSibling;
+            if (m) {
+              s.insertBefore(f, m), S(), f.querySelector("[data-block-header]")?.focus();
+              const g = $(s, f);
+              L(`${g.label} moved to position ${g.position} of ${g.total}`);
+            } else L("Already at the top");
+          } else if (!l.altKey) {
+            l.preventDefault();
+            const m = f.previousElementSibling?.querySelector("[data-block-header]");
+            m ? m.focus() : L("At the first block");
           }
           break;
         case "ArrowDown":
-          if (a.altKey && m) {
-            a.preventDefault();
-            const b = d.nextElementSibling;
-            if (b) {
-              c.insertBefore(b, d), S(), d.querySelector("[data-block-header]")?.focus();
-              const x = N(c, d);
-              B(`${x.label} moved to position ${x.position} of ${x.total}`);
-            } else B("Already at the bottom");
-          } else if (!a.altKey) {
-            a.preventDefault();
-            const b = d.nextElementSibling?.querySelector("[data-block-header]");
-            b ? b.focus() : B("At the last block");
+          if (l.altKey && i) {
+            l.preventDefault();
+            const m = f.nextElementSibling;
+            if (m) {
+              s.insertBefore(m, f), S(), f.querySelector("[data-block-header]")?.focus();
+              const g = $(s, f);
+              L(`${g.label} moved to position ${g.position} of ${g.total}`);
+            } else L("Already at the bottom");
+          } else if (!l.altKey) {
+            l.preventDefault();
+            const m = f.nextElementSibling?.querySelector("[data-block-header]");
+            m ? m.focus() : L("At the last block");
           }
           break;
         case "Enter":
         case " ":
-          u.matches("[data-block-collapse]") || u.matches("[data-block-remove]") || u.matches("[data-block-move-up]") || u.matches("[data-block-move-down]") ? (a.preventDefault(), u.click()) : f && !u.matches("button") && (a.preventDefault(), d.querySelector("[data-block-collapse]")?.click());
+          u.matches("[data-block-collapse]") || u.matches("[data-block-remove]") || u.matches("[data-block-move-up]") || u.matches("[data-block-move-down]") ? (l.preventDefault(), u.click()) : v && !u.matches("button") && (l.preventDefault(), f.querySelector("[data-block-collapse]")?.click());
           break;
         case "Escape":
-          const s = d.querySelector("[data-block-body]");
-          if (s && !s.classList.contains("hidden")) {
-            a.preventDefault(), s.classList.add("hidden"), d.dataset.blockCollapsed = "true";
-            const b = d.querySelector("[data-block-collapse]");
-            b && (b.textContent = "Expand");
+          const c = f.querySelector("[data-block-body]");
+          if (c && !c.classList.contains("hidden")) {
+            l.preventDefault(), c.classList.add("hidden"), f.dataset.blockCollapsed = "true";
+            const m = f.querySelector("[data-block-collapse]");
+            m && (m.textContent = "Expand");
           }
       }
   });
-  const me = () => {
-    c.querySelectorAll("[data-block-header]").forEach((a) => {
-      a.hasAttribute("tabindex") || (a.setAttribute("tabindex", "0"), a.setAttribute("role", "button"), a.setAttribute("aria-label", "Block header - Press Enter to collapse/expand, Shift+Delete to remove"));
+  const Ne = () => {
+    s.querySelectorAll("[data-block-header]").forEach((l) => {
+      l.hasAttribute("tabindex") || (l.setAttribute("tabindex", "0"), l.setAttribute("role", "button"), l.setAttribute("aria-label", "Block header - Press Enter to collapse/expand, Shift+Delete to remove"));
     });
   };
   new MutationObserver(() => {
-    me(), window.FormgenBehaviors?.initJSONEditors?.();
-  }).observe(c, {
+    Ne(), window.FormgenBehaviors?.initJSONEditors?.();
+  }).observe(s, {
     childList: !0,
     subtree: !0
   });
-  const H = W(T.value, []);
-  H.forEach((a) => {
-    const u = typeof a == "object" && a ? a._type : "";
-    u && n.has(u) && _(u, a);
+  const Y = oe(T.value, []);
+  Y.forEach((l) => {
+    if (l === null) return;
+    const u = typeof l._type == "string" ? l._type : "";
+    M(r, u) ? V(u, l) : Ie(u, l);
   });
-  const J = r.showConflicts ?? !0;
-  if (J && r.legacyBlocks && Array.isArray(r.legacyBlocks)) {
-    const a = G(H, r.legacyBlocks);
-    a.hasConflicts && Q(t, a);
+  const te = n.showConflicts ?? !0;
+  if (te && n.legacyBlocks && Array.isArray(n.legacyBlocks)) {
+    const l = ie(Y, n.legacyBlocks);
+    l.hasConflicts && de(t, l);
   }
-  const P = t.dataset.blockLegacy;
-  if (J && P) {
-    const a = W(P, []);
-    if (a.length > 0) {
-      const u = G(H, a);
-      u.hasConflicts && Q(t, u);
+  const re = t.dataset.blockLegacy;
+  if (te && re) {
+    const l = oe(re, []);
+    if (l.length > 0) {
+      const u = ie(Y, l);
+      u.hasConflicts && de(t, u);
     }
   }
   S();
 }
-function Re(t, e) {
-  const r = document.createElement("template");
-  r.setAttribute("data-block-template", ""), r.dataset.blockType = e.type, r.dataset.blockLabel = e.label, e.icon && (r.dataset.blockIcon = e.icon), e.schemaVersion && (r.dataset.blockSchemaVersion = e.schemaVersion), e.requiredFields && e.requiredFields.length > 0 && (r.dataset.blockRequiredFields = e.requiredFields.join(",")), r.innerHTML = e.html, t.appendChild(r);
+function mt(t, e) {
+  const n = document.createElement("template");
+  n.setAttribute("data-block-template", ""), n.dataset.blockType = e.type, n.dataset.blockLabel = e.label, e.icon && (n.dataset.blockIcon = e.icon), e.schemaVersion && (n.dataset.blockSchemaVersion = e.schemaVersion), e.requiredFields && e.requiredFields.length > 0 && (n.dataset.blockRequiredFields = e.requiredFields.join(",")), n.innerHTML = e.html, t.appendChild(n);
 }
-function Ye(t) {
-  t && se(t, ne(t));
+function pt(t) {
+  t && we(t, be(t));
 }
-function Fe(t = document) {
-  Array.from(t.querySelectorAll('[data-component="block"], [data-block-editor]')).filter((e) => e.dataset.blockLibraryPicker !== "true" && e.dataset.blockInit !== "manual").forEach((e) => He(e));
+function bt(t, e) {
+  J.get(t)?.(e);
 }
-pe(() => Fe());
+function it(t = document) {
+  Array.from(t.querySelectorAll('[data-component="block"], [data-block-editor]')).filter((e) => !e.querySelector("[data-block-editor]") && !J.has(e)).filter((e) => e.dataset.blockLibraryPicker !== "true" && e.dataset.blockInit !== "manual").forEach((e) => st(e));
+}
+De(() => it());
 export {
-  He as initBlockEditor,
-  Fe as initBlockEditors,
-  we as markRequiredFields,
-  Ye as refreshBlockTemplateRegistry,
-  Re as registerBlockTemplate
+  bt as addEditorBlock,
+  st as initBlockEditor,
+  it as initBlockEditors,
+  ze as isSameBlockType,
+  tt as markRequiredFields,
+  pt as refreshBlockTemplateRegistry,
+  mt as registerBlockTemplate
 };
 
 //# sourceMappingURL=block_editor.js.map

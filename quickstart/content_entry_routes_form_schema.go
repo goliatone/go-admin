@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -263,11 +264,12 @@ func parseFormRequestValues(c router.Context) (url.Values, error) {
 
 //nolint:nestif // Indexed form paths require ordered validation and assignment branches.
 func applyFormValues(record map[string]any, values url.Values, schemaMap map[string]schemaPathInfo) error {
+	lists := listsSubmittedAsJSON(values)
 	for key, vals := range values {
 		if key == "" {
 			continue
 		}
-		if len(vals) == 0 {
+		if len(vals) == 0 || slices.ContainsFunc(lists, func(list string) bool { return strings.HasPrefix(key, list+"[") }) {
 			continue
 		}
 		if indexedPath, ok := parseIndexedFormFieldPath(key); ok {
@@ -312,6 +314,18 @@ func applyFormValues(record map[string]any, values url.Values, schemaMap map[str
 		setNestedValue(record, fieldKey, value)
 	}
 	return nil
+}
+
+// listsSubmittedAsJSON returns the names of lists such as "blocks", whose JSON
+// already has what the controls of their entries hold, such as "blocks[0][title]".
+func listsSubmittedAsJSON(values url.Values) []string {
+	names := []string{}
+	for name := range values {
+		if list := strings.TrimSpace(values.Get(name)); strings.HasPrefix(list, "[") && json.Valid([]byte(list)) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func parseFormValue(vals []string, schemaDef schemaPathInfo) (any, error) {
