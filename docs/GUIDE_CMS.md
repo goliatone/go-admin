@@ -429,6 +429,9 @@ cfg := admin.Config{
 }
 ```
 
+The answers leave out the values of sensitive fields, such as passwords and tokens.
+See [Sensitive Values](GUIDE_CRUD.md#sensitive-values).
+
 ---
 
 ## 8. Menu Management
@@ -519,6 +522,9 @@ go-admin exposes GraphQL adapters via the `go-crud/gql` registry. To enable it:
    - `admin.NewManagementServices(container, admin.DeliveryOptions{DefaultLocale: "en"})`
 3. **Wire go-crud/gql** into your transport (GraphQL server/router of choice).
 4. **Ensure content type schemas are valid JSON Schema** so GraphQL types can be generated.
+5. **Check who may use the management services.** They return and store every value
+   of an entry. The delivery services leave out [sensitive
+   values](GUIDE_CRUD.md#sensitive-values).
 
 Preview and draft access can be enabled with query flags on the management API:
 
@@ -551,7 +557,8 @@ Preview and draft access can be enabled with query flags on the management API:
 The page tree and the blocks of an entry need a sign-in and the `View` permission
 of the panel that manages the content type. Without such a panel, the panel
 `content` decides, and without either the answer is 404. Panels with an editorial
-binding refuse both.
+binding refuse both. Blocks do not contain [sensitive
+values](GUIDE_CRUD.md#sensitive-values) unless `ShowSensitiveValues` is set.
 
 ### Admin UI Routes (Content Entry UI + Aliases)
 

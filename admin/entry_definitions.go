@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,6 +21,8 @@ import (
 type entryDefinitions struct {
 	admin *Admin
 	panel *Panel
+	// allPanels is set if every panel with such entries counts, not only this one.
+	allPanels bool
 	// channels are where to look for definitions.
 	channels []context.Context
 	// blocks returns all blocks of the library in each channel.
@@ -45,7 +48,11 @@ func (a *Admin) entryDefinitions(ctx context.Context, panel *Panel) entryDefinit
 	channels := []context.Context{ctx}
 	if contentChannelFromContext(ctx) != "" {
 		ctx = context.WithValue(ctx, contentChannelContextKey, "")
-		channels = append(channels, context.WithValue(ctx, environmentContextKey, ""))
+		ctx = context.WithValue(ctx, environmentContextKey, "")
+		channels = append(channels, ctx)
+	}
+	if _, ok := a.contentTypeSvc.(*InMemoryContentService); ok { // It keeps those that name the default channel apart.
+		channels = append(channels, WithContentChannel(ctx, cmsadapter.DefaultChannelKey))
 	}
 	return entryDefinitions{admin: a, panel: panel, channels: channels, blocks: sync.OnceValues(func() ([][]map[string]any, error) {
 		return a.blocksOf(channels)
@@ -59,11 +66,12 @@ func (a *Admin) blocksOf(channels []context.Context) (blocks [][]map[string]any,
 	}
 	for _, ctx := range channels {
 		definitions, _, failed := NewCMSBlockDefinitionRepository(a.contentSvc, a.contentTypeSvc).List(ctx, ListOptions{PerPage: 10000})
-		if failed != nil {
+		switch {
+		case failed == nil:
+			blocks = append(blocks, definitions)
+		case !errors.Is(failed, ErrNotFound): // That is the answer of a CMS without blocks.
 			err = fmt.Errorf("load block definitions: %w", failed)
-			continue
 		}
-		blocks = append(blocks, definitions)
 	}
 	if len(blocks) > 0 {
 		err = nil
@@ -84,10 +92,18 @@ func (d entryDefinitions) fields(form entryDefinition, record map[string]any, vi
 	for _, contentType := range contentTypes {
 		definitions = append(definitions, entryDefinition{contentType.Schema, contentType.UISchema})
 	}
-	definitions = append(definitions, entryDefinition{schema: d.panel.Schema().FormSchema})
+	for _, panel := range d.panels(record, contentTypes) {
+		definitions = append(definitions, entryDefinition{schema: panel.Schema().FormSchema})
+	}
+	hasBlocks := embedsBlocks(record)
 	fields = entryFields{view: view, show: d.admin.config.ShowSensitiveValues, hasSecrets: unknown || view != entryAPI}
 	for i := 0; i < len(definitions) && !fields.hasSecrets; i++ {
 		if fields.hasSecrets, err = d.hasSecrets(definitions[i]); err != nil {
+			return fields, false, err
+		}
+	}
+	if hasBlocks && !fields.hasSecrets {
+		if fields.hasSecrets, err = d.libraryHasSecrets(); err != nil {
 			return fields, false, err
 		}
 	}
@@ -98,10 +114,43 @@ func (d entryDefinitions) fields(form entryDefinition, record map[string]any, vi
 	if unknown {
 		hideOthers(&fields.root, record)
 	}
-	if slices.ContainsFunc(fields.root.Nested, takesLibraryBlocks) {
+	if hasBlocks {
+		markEntryBlocks(&fields.root, view)
+	}
+	if hasBlocks || slices.ContainsFunc(fields.root.Nested, hasBlockLists) {
 		fields.library, err = d.library()
 	}
 	return fields, unknown, err
+}
+
+// panels returns the panels whose fields count for an entry. Those with only its
+// content type come first, because they describe it best.
+func (d entryDefinitions) panels(record map[string]any, contentTypes []CMSContentType) []*Panel {
+	if !d.allPanels {
+		return []*Panel{d.panel}
+	}
+	if d.admin.registry == nil {
+		return nil
+	}
+	names := []string{d.kind(record)}
+	for i := range contentTypes {
+		contentType := &contentTypes[i]
+		names = append(names, contentType.Slug, contentType.ID, contentType.Name, panelSlugForContentType(contentType))
+	}
+	var own, shared []*Panel
+	registered := d.admin.registry.Panels()
+	for _, name := range slices.Sorted(maps.Keys(registered)) {
+		other := entryDefinitions{panel: registered[name]}
+		switch {
+		case other.isShared():
+			shared = append(shared, other.panel)
+		case slices.ContainsFunc(names, func(name string) bool {
+			return name != "" && matchesContentType(CMSContent{ContentTypeSlug: name}, other.kind(nil))
+		}):
+			own = append(own, other.panel)
+		}
+	}
+	return append(own, shared...)
 }
 
 // kind returns the key of the content type that an entry may belong to. Most panels
@@ -282,15 +331,51 @@ func partName(part formgenmodel.Field) string {
 	return primitives.FirstNonEmptyRaw(blockTypeFromNested(part.Nested), part.Name)
 }
 
+// markEntryBlocks says which field has the blocks of an entry. The CMS reads them
+// from "blocks", whatever the definitions say about that key. Without any, it is a
+// field all the same, except in a form, which does not show it then.
+func markEntryBlocks(object *formgenmodel.Field, view entryView) {
+	object.Nested = slices.Clone(object.Nested)
+	i := slices.IndexFunc(object.Nested, func(field formgenmodel.Field) bool { return field.Name == "blocks" })
+	if i < 0 {
+		if view == entryForm {
+			return
+		}
+		i, object.Nested = len(object.Nested), append(object.Nested, formgenmodel.Field{Name: "blocks"})
+	}
+	field := &object.Nested[i]
+	if listsBlocks(*field) {
+		return
+	}
+	field.Metadata = maps.Clone(field.Metadata)
+	if field.Metadata == nil {
+		field.Metadata = map[string]string{}
+	}
+	field.Metadata[entryBlocksHint] = "true"
+	if field.Items == nil && view == entryAPI {
+		field.Type, field.Items = formgenmodel.FieldTypeArray, &formgenmodel.Field{Type: formgenmodel.FieldTypeObject}
+	}
+}
+
+// embedsBlocks reports whether an entry of the CMS contains blocks, not only their IDs.
+func embedsBlocks(record map[string]any) bool {
+	for _, values := range []map[string]any{record, primitives.MapFromAnyEmpty(record["data"])} {
+		if blocks, _ := extractEmbeddedBlocks(values["blocks"]); len(blocks) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // hideOthers calls everything in an entry secret that nobody describes, except what
-// all entries of the CMS have.
+// all entries of the CMS have, and the path, which is their address on a website.
 func hideOthers(object *formgenmodel.Field, record map[string]any) {
 	values, ok := record["data"].(map[string]any)
 	if !ok {
 		values = record
 	}
 	for _, name := range append(otherKeys(*object, values), "blocks") {
-		if _, shared := cmsContentReservedKeys[name]; (!shared || name == "blocks") && isContainer(*object, name) {
+		if _, shared := cmsContentReservedKeys[name]; (!shared && name != "path" || name == "blocks") && isContainer(*object, name) {
 			object.Nested = append(object.Nested, formgenmodel.Field{Name: name, Type: formgenmodel.FieldTypeString, Sensitive: true})
 		}
 	}
@@ -304,6 +389,10 @@ func (d entryDefinitions) hasSecrets(definition entryDefinition) (bool, error) {
 	if !mentionsBlocks(definition.schema) && !mentionsBlocks(definition.hints) {
 		return false, nil
 	}
+	return d.libraryHasSecrets()
+}
+
+func (d entryDefinitions) libraryHasSecrets() (bool, error) {
 	channels, err := d.blocks()
 	return slices.ContainsFunc(channels, hasSecretBlocks), err
 }
@@ -353,17 +442,12 @@ func (d entryDefinitions) library() (func(kind string) (block formgenmodel.Field
 	}, nil
 }
 
-// takesLibraryBlocks reports whether a field or anything inside it has blocks that
-// its schema does not describe.
-func takesLibraryBlocks(field formgenmodel.Field) bool {
-	if field.Items == nil {
-		return slices.ContainsFunc(field.Nested, takesLibraryBlocks)
+// hasBlockLists reports whether a field or anything inside it lists blocks.
+func hasBlockLists(field formgenmodel.Field) bool {
+	if field.Items != nil {
+		return listsBlocks(field) || hasBlockLists(*field.Items)
 	}
-	if !listsBlocks(field) {
-		return takesLibraryBlocks(*field.Items)
-	}
-	blocks := blockDefinitionCandidates(field)
-	return !slices.ContainsFunc(blocks, describesBlock) || slices.ContainsFunc(blocks, takesLibraryBlocks)
+	return slices.ContainsFunc(field.Nested, hasBlockLists)
 }
 
 // entrySchema returns a copy of a definition as plain JSON. If it lists its fields

@@ -11,6 +11,7 @@ import (
 
 type deliveryRuntime struct {
 	siteCfg         ResolvedSiteConfig
+	admin           *admin.Admin
 	contentSvc      admin.CMSContentService
 	contentTypeSvc  admin.CMSContentTypeService
 	navigation      *navigationRuntime
@@ -39,6 +40,7 @@ func newDeliveryRuntime(
 	}
 	return &deliveryRuntime{
 		siteCfg:        siteCfg,
+		admin:          adm,
 		contentSvc:     contentSvc,
 		contentTypeSvc: contentTypeSvc,
 		navigation:     newNavigationRuntime(siteCfg, adm, contentSvc, contentTypeSvc),

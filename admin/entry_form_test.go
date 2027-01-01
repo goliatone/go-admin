@@ -568,6 +568,37 @@ func TestTheCMSTakesTheNumbersOfBlocks(t *testing.T) {
 	}
 }
 
+// A list of plain objects opens with an empty one. That is no new value.
+func TestFormsKeepHiddenListsOfObjects(t *testing.T) {
+	object := map[string]any{"type": "object"}
+	stored := map[string]any{"value": []any{map[string]any{"key": secretForTest}}}
+	for name, list := range map[string]map[string]any{
+		"sensitive list":    secretFieldForTest(map[string]any{"type": "array", "items": object}),
+		"sensitive entries": {"type": "array", "items": secretFieldForTest(object)},
+	} {
+		form := newEntryFormForTest(false, map[string]any{"value": list})
+		html := form.open(t, stored, nil)
+		if strings.Contains(html, secretForTest) {
+			t.Errorf("%s: expected no secrets in the form, got %s", name, html)
+		}
+		for change, want := range map[string]any{`{}`: stored["value"], `{"key":"new"}`: []any{`{"key":"new"}`}} {
+			sent := sentForTest(t, html)
+			if rows := formgenRows(sent["value"]); len(rows) != 1 || rows[0] != "{}" {
+				t.Fatalf("%s: expected one empty object in the form, got %v", name, sent)
+			}
+			sent["value"] = []any{change}
+			if saved, _ := form.save(t, stored, sent); jsonTextForTest(t, saved["value"]) != jsonTextForTest(t, want) {
+				t.Errorf("%s: expected %s after sending %s, got %s", name, jsonTextForTest(t, want), change, jsonTextForTest(t, saved["value"]))
+			}
+		}
+		sent := sentForTest(t, html)
+		sent["value"+entryValueRemoved] = "true"
+		if saved, _ := form.save(t, stored, sent); len(formgenRows(saved["value"])) > 0 {
+			t.Errorf("%s: expected no value after removing it, got %s", name, jsonTextForTest(t, saved["value"]))
+		}
+	}
+}
+
 // The schema of a form is not the only one that can call a field secret.
 func TestFormsKnowTheSecretsOfEveryDefinition(t *testing.T) {
 	text := map[string]any{"type": "string"}

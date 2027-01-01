@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/goliatone/go-admin/admin"
 	router "github.com/goliatone/go-router"
 )
 
@@ -30,6 +31,13 @@ func (r *deliveryRuntime) renderResolutionWithCache(
 	}
 
 	availableLocales, pathsByLocale := r.prepareLocalizedResolution(c, state, resolution, cache)
+	if wantsJSONResponse(c) {
+		shown, err := r.withoutSensitiveValues(admin.WithContentChannel(RequestContext(c), state.ContentChannel), resolution)
+		if err != nil {
+			return renderSiteRuntimeError(c, state, r.siteCfg, SiteRuntimeError{Status: http.StatusInternalServerError, Message: err.Error()})
+		}
+		resolution = shown
+	}
 	viewCtx := r.resolutionViewContext(c, state, resolution, requestPath, availableLocales, pathsByLocale)
 	response := siteTemplateResponse{
 		JSONStatus:    200,

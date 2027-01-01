@@ -22,6 +22,9 @@ func (a *Admin) panelEntries(ctx AdminContext, panel *Panel) panelEntries {
 // fields returns the fields of an entry.
 func (e panelEntries) fields(record map[string]any) (entryFields, error) {
 	kind := e.definitions.kind(record)
+	if embedsBlocks(record) {
+		kind += " with blocks"
+	}
 	if fields, ok := e.known[kind]; ok {
 		return fields, nil
 	}

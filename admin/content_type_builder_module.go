@@ -1937,7 +1937,7 @@ func formgenFieldTransformer() formgenorchestrator.TransformerFunc {
 			form.Fields = blockRows(form.Fields)
 			acceptBlockValues(form.Fields)
 			if hides {
-				stored.attachTemplate(form.Fields)
+				stored.attachTemplate(form.Fields, form.Fields)
 			}
 		} else {
 			openBlockLists(form.Fields)

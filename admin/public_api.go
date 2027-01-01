@@ -388,16 +388,25 @@ func (a *Admin) handlePublicPreview(c router.Context) error {
 	}
 
 	locale := publicLocale(a, c)
-	_, env := splitPreviewEntityType(token.EntityType)
+	entityType, env := splitPreviewEntityType(token.EntityType)
 	ctx := a.siteContextFromRequest(c, locale)
 	if env != "" {
 		ctx = WithEnvironment(ctx, env)
 	}
 
+	entries := a.siteEntries(WithContentChannel(ctx, env))
 	content, err := a.contentSvc.Content(ctx, token.ContentID, locale)
+	if content != nil && matchesContentType(CMSContent{ContentTypeSlug: CMSPageContentTypeSlug}, entityType) &&
+		!IsCMSPageContentRecord(content.ContentType, content.ContentTypeSlug) {
+		content = nil // In memory, a page and another entry can share an id.
+	}
 	if err == nil && content != nil {
 		applyEmbeddedBlocksToContent(content)
-		return writeJSON(c, content)
+		shown, hideErr := entries.content(*content)
+		if hideErr != nil {
+			return writeError(c, hideErr)
+		}
+		return writeJSON(c, shown)
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return writeError(c, err)
@@ -408,7 +417,11 @@ func (a *Admin) handlePublicPreview(c router.Context) error {
 	}
 	if page != nil {
 		applyEmbeddedBlocksToPage(page)
-		return writeJSON(c, page)
+		shown, hideErr := entries.page(*page)
+		if hideErr != nil {
+			return writeError(c, hideErr)
+		}
+		return writeJSON(c, shown)
 	}
 	return writeError(c, ErrNotFound)
 }
@@ -723,6 +736,7 @@ func (a *Admin) listPublicContentsRaw(ctx context.Context, locale, contentType, 
 		return nil, err
 	}
 	out := make([]CMSContent, 0, len(contents))
+	entries := a.siteEntries(ctx)
 	for _, cnt := range contents {
 		if !allowPublicStatus(cnt.Status, includeDrafts) {
 			continue
@@ -730,12 +744,16 @@ func (a *Admin) listPublicContentsRaw(ctx context.Context, locale, contentType, 
 		if contentType != "" && !matchesContentType(cnt, contentType) {
 			continue
 		}
+		applyEmbeddedBlocksToContent(&cnt)
+		// Filters and search only see what the answer shows, so nobody can guess the rest.
+		if cnt, err = entries.content(cnt); err != nil {
+			return nil, err
+		}
 		if category != "" {
 			if cat, ok := cnt.Data["category"].(string); !ok || !strings.EqualFold(strings.TrimSpace(cat), strings.TrimSpace(category)) {
 				continue
 			}
 		}
-		applyEmbeddedBlocksToContent(&cnt)
 		out = append(out, cnt)
 	}
 	return out, nil

@@ -18,6 +18,8 @@ type entryHider struct {
 	// text takes the place of hidden values, and of the notes, where people only
 	// read the entry.
 	text string
+	// silent leaves out the notes, because nobody sends the entry back.
+	silent bool
 	// isNew is set for an entry or a row that is not stored yet.
 	isNew bool
 }
@@ -106,7 +108,9 @@ func (h entryHider) visibleKeys(object formgenmodel.Field, values map[string]any
 	return shown
 }
 
-func (h entryHider) writesNotes() bool { return h.view != entryForm && h.text == "" }
+func (h entryHider) writesNotes() bool {
+	return h.view != entryForm && h.text == "" && !h.silent
+}
 
 func (h entryHider) hide(field formgenmodel.Field, value, old any, same bool, path string, shown map[string]any, note *entryNote) {
 	state := storedControl{Stored: !isEmptyValue(old)}

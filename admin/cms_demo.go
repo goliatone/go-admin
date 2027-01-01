@@ -421,41 +421,52 @@ func (a *Admin) handleContentBlocks(c router.Context) error {
 	}
 	locale := c.Query("locale")
 	ctx := a.adminContextFromRequest(c, locale)
-	if err := a.requireContentRead(ctx, id); err != nil {
+	contentTypes, err := a.requireContentRead(ctx, id)
+	if err != nil {
 		return writeError(c, err)
 	}
 	blocks, err := a.contentSvc.BlocksForContent(ctx.Context, id, locale)
 	if err != nil {
 		return writeError(c, err)
 	}
+	entries := newPublicEntries(ctx.Context, a.registry, a.contentSvc, a.contentTypeSvc)
+	entries.show, entries.notes = a.config.ShowSensitiveValues, true
+	for _, contentType := range contentTypes {
+		if blocks, err = entries.blocks(contentType, blocks); err != nil {
+			return writeError(c, err)
+		}
+	}
 	return writeJSON(c, map[string]any{"blocks": blocks})
 }
 
 // requireContentRead asks the panel of an entry's content type, which knows the
 // needed permission, whether the person may read the entry in any language. In
-// memory a page and another entry can share an id, and then both have to agree.
-func (a *Admin) requireContentRead(ctx AdminContext, id string) error {
+// memory a page and another entry can share an id, and then both have to agree. It
+// returns the content types of what it has found.
+func (a *Admin) requireContentRead(ctx AdminContext, id string) (contentTypes []string, err error) {
 	ctx.Context = WithLocaleFallback(ctx.Context, true)
 	content, err := a.contentSvc.Content(ctx.Context, id, "")
 	if err != nil && !errors.Is(err, ErrNotFound) {
-		return err
+		return nil, err
 	}
 	page, err := a.contentSvc.Page(ctx.Context, id, "")
 	if err != nil && !errors.Is(err, ErrNotFound) {
-		return err
+		return nil, err
 	}
 	if content == nil && page == nil {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
 	if page != nil {
+		contentTypes = append(contentTypes, CMSPageContentTypeSlug)
 		if err = a.requireContentPanelRead(ctx, id, CMSPageContentTypeSlug, CMSPagePolicyEntity, "content_tree", "content"); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if content == nil || page != nil && IsCMSPageContentRecord(content.ContentType, content.ContentTypeSlug) {
-		return nil
+		return contentTypes, nil
 	}
-	return a.requireContentPanelRead(ctx, id, primitives.FirstNonEmptyRaw(content.ContentTypeSlug, content.ContentType), "content")
+	contentType := primitives.FirstNonEmptyRaw(content.ContentTypeSlug, content.ContentType)
+	return append(contentTypes, contentType), a.requireContentPanelRead(ctx, id, contentType, "content")
 }
 
 func (a *Admin) requireContentPanelRead(ctx AdminContext, id string, typeKeys ...string) error {

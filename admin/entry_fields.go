@@ -18,13 +18,17 @@ import (
 // stores without showing it, and which stored row a row is.
 const entryHiddenKey = "_hidden"
 
+// entryBlocksHint marks the field with the blocks of an entry if it does not say
+// itself that it lists blocks.
+const entryBlocksHint = "entryBlocks"
+
 // entryFields knows what the fields of an entry say about its values: which are
 // secret, which keys belong to no field, and which stored row a row is.
 type entryFields struct {
 	// root is an object with the fields of the entry.
 	root formgenmodel.Field
-	// library returns a block that the schema of the entry does not describe. For one
-	// that it does not know either, it says whether any other has secrets.
+	// library returns what the CMS knows about a block. For one that it does not know,
+	// it says whether any other has secrets.
 	library func(kind string) (block formgenmodel.Field, known, hasSecrets bool)
 	// hasSecrets is set for the API if any value may be a secret. It does not have to
 	// look at the values of an entry otherwise.
@@ -59,7 +63,7 @@ const (
 func (e entryFields) kind(field formgenmodel.Field) entryValueKind {
 	control := formgenControl(field)
 	switch {
-	case field.Items != nil && listsBlocks(field):
+	case field.Items != nil && (listsBlocks(field) || e.view == entryAPI && field.Metadata[entryBlocksHint] != ""):
 		return entryBlocks
 	case len(field.Nested) > 0 && (e.view == entryAPI || control == components.NameObject):
 		return entryObject
@@ -102,11 +106,14 @@ func (e entryFields) hidesValue(field formgenmodel.Field, value any) bool {
 		return true
 	}
 	kind := e.kind(field)
+	if e.view == entryForm && field.Metadata[entryBlocksHint] != "" && e.hasSecretBlock(value) {
+		return true // This form does not know that they are blocks.
+	}
 	if kind == entrySingleValue && e.view == entryForm {
 		_, shows := inputValue(field, value)
 		return !shows
 	}
-	if e.show || isEmptyValue(value) || !formgenSensitive(field) {
+	if e.show || isEmptyValue(value) || !formgenSensitive(field) && (kind != entryBlocks || !e.libraryHasSecrets()) {
 		return false
 	}
 	isNoObject := func(value any) bool {
@@ -118,10 +125,37 @@ func (e entryFields) hidesValue(field formgenmodel.Field, value any) bool {
 		return isNoObject(value)
 	case entryRows, entryBlocks:
 		rows := formgenRows(value)
-		return rows == nil || slices.ContainsFunc(rows, isNoObject)
+		return rows == nil || formgenSensitive(field) && slices.ContainsFunc(rows, isNoObject)
 	default:
 		return false
 	}
+}
+
+// libraryHasSecrets reports whether any block of the library has secrets.
+func (e entryFields) libraryHasSecrets() bool {
+	if e.library == nil {
+		return false
+	}
+	_, _, hasSecrets := e.library("")
+	return hasSecrets
+}
+
+// hasSecretBlock reports whether a list has a block that the library calls secret,
+// or one that it does not know while others have secrets.
+func (e entryFields) hasSecretBlock(list any) bool {
+	if e.show || !e.libraryHasSecrets() {
+		return false
+	}
+	blocks, _ := extractEmbeddedBlocks(list)
+	return slices.ContainsFunc(blocks, func(values map[string]any) bool {
+		block, known, _ := e.library(blockKind(values))
+		return !known || formgenSensitive(block)
+	})
+}
+
+// blockKind returns the name that a block gives for its type.
+func blockKind(values map[string]any) string {
+	return primitives.FirstNonEmptyRaw(toString(values["_type"]), toString(values["type"]), toString(values["blockType"]), toString(values["block_type"]))
 }
 
 // isSecret reports whether a field is secret as a whole, with its own fields.
@@ -148,24 +182,27 @@ func (e entryFields) item(list formgenmodel.Field, entry any) (formgenmodel.Fiel
 	if e.kind(list) != entryBlocks {
 		return *list.Items, e.kind(*list.Items) == entryObject
 	}
-	if block, ok := formgenBlock(list, entry); ok {
+	block, described := formgenBlock(list, entry)
+	values, isBlock := formgenObject(entry)
+	kind, known := blockKind(values), described
+	if !described && list.Metadata[entryBlocksHint] != "" && len(list.Items.Nested) > 0 {
+		// All rows look the same to this list, so it does not know what is special in a block.
+		block, described, known = *list.Items, true, kind == "" || !e.libraryHasSecrets()
+	}
+	if isBlock && e.library != nil {
+		if defined, ok, _ := e.library(kind); ok && described {
+			addSecrets(&block, defined)
+			known = true
+		} else if ok {
+			block, known = defined, true
+		}
+	}
+	if known {
 		return block, true
 	}
-	values, isBlock := formgenObject(entry)
-	kind := ""
-	for _, key := range []string{"_type", "type", "blockType", "block_type"} {
-		kind = primitives.FirstNonEmptyRaw(kind, toString(values[key]))
-	}
-	hasSecrets := formgenSensitive(list)
-	if isBlock && e.library != nil {
-		block, known, others := e.library(kind)
-		if known {
-			return block, true
-		}
-		hasSecrets = hasSecrets || others
-	}
 	// Nobody knows this block. Where others have secrets, all of it may be one.
-	return formgenmodel.Field{Label: kind, Type: formgenmodel.FieldTypeObject, Sensitive: true}, isBlock && hasSecrets
+	return formgenmodel.Field{Label: kind, Type: formgenmodel.FieldTypeObject, Sensitive: true},
+		isBlock && (formgenSensitive(list) || e.libraryHasSecrets())
 }
 
 // forbidsOtherKeys reports whether an object may have no other keys than its

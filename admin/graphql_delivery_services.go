@@ -38,18 +38,21 @@ func NewDeliveryServices(container CMSContainer, opts DeliveryOptions) DeliveryS
 type DeliveryContentService struct {
 	readOnlyCRUD[delivery.Content]
 	content       CMSContentService
+	contentTypes  CMSContentTypeService
 	defaultLocale string
 }
 
 // NewDeliveryContentService constructs a delivery content service.
 func NewDeliveryContentService(container CMSContainer, opts DeliveryOptions) *DeliveryContentService {
 	var svc CMSContentService
+	var types CMSContentTypeService
 	if container != nil {
-		svc = container.ContentService()
+		svc, types = container.ContentService(), container.ContentTypeService()
 	}
 	return &DeliveryContentService{
 		readOnlyCRUD:  newReadOnlyCRUD[delivery.Content](errDeliveryReadOnly),
 		content:       svc,
+		contentTypes:  types,
 		defaultLocale: strings.TrimSpace(opts.DefaultLocale),
 	}
 }
@@ -57,7 +60,16 @@ func NewDeliveryContentService(container CMSContainer, opts DeliveryOptions) *De
 func (s *DeliveryContentService) Index(ctx crud.Context, _ []repository.SelectCriteria) ([]delivery.Content, int, error) {
 	return deliveryIndexRecords(ctx, s.content, s.defaultLocale, s.content.Contents, func(record CMSContent) string {
 		return record.Status
-	}, mapDeliveryContent)
+	}, s.deliver(ctx))
+}
+
+// deliver returns a function that prepares entries for an answer.
+func (s *DeliveryContentService) deliver(ctx crud.Context) func(CMSContent) (delivery.Content, error) {
+	entries := newPublicEntries(ctx.UserContext(), nil, s.content, s.contentTypes)
+	return func(record CMSContent) (delivery.Content, error) {
+		shown, err := entries.content(record)
+		return mapDeliveryContent(shown), err
+	}
 }
 
 func (s *DeliveryContentService) Show(ctx crud.Context, id string, _ []repository.SelectCriteria) (delivery.Content, error) {
@@ -72,25 +84,28 @@ func (s *DeliveryContentService) Show(ctx crud.Context, id string, _ []repositor
 		return *record, nil
 	}, func(record CMSContent) string {
 		return record.Status
-	}, mapDeliveryContent)
+	}, s.deliver(ctx))
 }
 
 // DeliveryPageService adapts CMS pages for delivery.
 type DeliveryPageService struct {
 	readOnlyCRUD[delivery.Page]
 	content       CMSContentService
+	contentTypes  CMSContentTypeService
 	defaultLocale string
 }
 
 // NewDeliveryPageService constructs a delivery page service.
 func NewDeliveryPageService(container CMSContainer, opts DeliveryOptions) *DeliveryPageService {
 	var svc CMSContentService
+	var types CMSContentTypeService
 	if container != nil {
-		svc = container.ContentService()
+		svc, types = container.ContentService(), container.ContentTypeService()
 	}
 	return &DeliveryPageService{
 		readOnlyCRUD:  newReadOnlyCRUD[delivery.Page](errDeliveryReadOnly),
 		content:       svc,
+		contentTypes:  types,
 		defaultLocale: strings.TrimSpace(opts.DefaultLocale),
 	}
 }
@@ -98,7 +113,16 @@ func NewDeliveryPageService(container CMSContainer, opts DeliveryOptions) *Deliv
 func (s *DeliveryPageService) Index(ctx crud.Context, _ []repository.SelectCriteria) ([]delivery.Page, int, error) {
 	return deliveryIndexRecords(ctx, s.content, s.defaultLocale, s.content.Pages, func(record CMSPage) string {
 		return record.Status
-	}, mapDeliveryPage)
+	}, s.deliver(ctx))
+}
+
+// deliver returns a function that prepares pages for an answer.
+func (s *DeliveryPageService) deliver(ctx crud.Context) func(CMSPage) (delivery.Page, error) {
+	entries := newPublicEntries(ctx.UserContext(), nil, s.content, s.contentTypes)
+	return func(record CMSPage) (delivery.Page, error) {
+		shown, err := entries.page(record)
+		return mapDeliveryPage(shown), err
+	}
 }
 
 func (s *DeliveryPageService) Show(ctx crud.Context, id string, _ []repository.SelectCriteria) (delivery.Page, error) {
@@ -113,7 +137,7 @@ func (s *DeliveryPageService) Show(ctx crud.Context, id string, _ []repository.S
 		return *record, nil
 	}, func(record CMSPage) string {
 		return record.Status
-	}, mapDeliveryPage)
+	}, s.deliver(ctx))
 }
 
 // DeliveryMenuService adapts CMS menus for delivery.
@@ -183,7 +207,7 @@ func deliveryIndexRecords[Record any, Out any](
 	defaultLocale string,
 	list func(context.Context, string) ([]Record, error),
 	status func(Record) string,
-	mapRecord func(Record) Out,
+	mapRecord func(Record) (Out, error),
 ) ([]Out, int, error) {
 	if content == nil {
 		return nil, 0, ErrNotFound
@@ -203,7 +227,11 @@ func deliveryIndexRecords[Record any, Out any](
 		if !deliveryPublished(status(record)) {
 			continue
 		}
-		filtered = append(filtered, mapRecord(record))
+		shown, err := mapRecord(record)
+		if err != nil {
+			return nil, 0, err
+		}
+		filtered = append(filtered, shown)
 	}
 	return filtered, len(filtered), nil
 }
@@ -215,7 +243,7 @@ func deliveryShowRecord[Record any, Out any](
 	defaultLocale string,
 	get func(context.Context, string, string) (Record, error),
 	status func(Record) string,
-	mapRecord func(Record) Out,
+	mapRecord func(Record) (Out, error),
 ) (Out, error) {
 	var zero Out
 	if content == nil {
@@ -232,7 +260,7 @@ func deliveryShowRecord[Record any, Out any](
 	if !deliveryPublished(status(record)) {
 		return zero, ErrNotFound
 	}
-	return mapRecord(record), nil
+	return mapRecord(record)
 }
 
 func deliveryPublished(status string) bool {

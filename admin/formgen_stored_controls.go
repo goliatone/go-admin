@@ -68,11 +68,9 @@ func (s storedControls) attachText(fields []formgenmodel.Field, text string) {
 		field := &fields[i]
 		setFieldMetadata(field, text)
 		if field.Items != nil && listsBlocks(*field) {
-			s.attachTemplate(field.Nested)
-			s.attachTemplate(field.Items.Nested)
-			for j := range field.Items.OneOf {
-				s.attachTemplate(field.Items.OneOf[j].Nested)
-			}
+			s.attachBlocks(field.Nested)
+			s.attachBlocks(field.Items.Nested)
+			s.attachBlocks(field.Items.OneOf)
 			continue
 		}
 		s.attachText(field.Nested, text)
@@ -83,23 +81,42 @@ func (s storedControls) attachText(fields []formgenmodel.Field, text string) {
 	}
 }
 
+// attachBlocks prepares the secret fields of blocks that a form describes itself.
+// The library can call more of them secret.
+func (s storedControls) attachBlocks(blocks []formgenmodel.Field) {
+	for i, block := range blocks {
+		if s.fields.library != nil {
+			if defined, known, _ := s.fields.library(blockTypeFromField(block)); known {
+				addSecrets(&block, defined)
+			}
+		}
+		if len(blocks[i].Nested) == 0 { // A block without fields is drawn like one.
+			s.attachTemplate(blocks[i:i+1], []formgenmodel.Field{block})
+			continue
+		}
+		s.attachTemplate(blocks[i].Nested, s.fields.nested(block))
+	}
+}
+
 // attachTemplate prepares the secret fields of a block. They are drawn once for
-// all blocks of their kind, whether those store a value or not.
-func (s storedControls) attachTemplate(fields []formgenmodel.Field) {
+// all blocks of their kind, whether those store a value or not. The known fields
+// say which are secret. They begin with the drawn ones.
+func (s storedControls) attachTemplate(fields, known []formgenmodel.Field) {
 	s.fields.view = entryBlockEditor
 	text := s.text(map[string]storedControl{"": {Template: true}})
 	for i := range fields {
 		field := &fields[i]
+		field.Sensitive = known[i].Sensitive
 		switch {
-		case s.fields.hides(*field):
+		case s.fields.hides(known[i]):
 			setFieldMetadata(field, text)
-		case s.fields.kind(*field) == entryObject:
-			field.Nested = slices.Clone(s.fields.nested(*field))
-			s.attachTemplate(field.Nested)
-		case s.fields.kind(*field) == entryRows:
+		case s.fields.kind(known[i]) == entryObject:
+			field.Nested = slices.Clone(field.Nested)
+			s.attachTemplate(field.Nested, s.fields.nested(known[i]))
+		case s.fields.kind(known[i]) == entryRows:
 			entry := *field.Items
-			entry.Nested = slices.Clone(s.fields.nested(entry))
-			s.attachTemplate(entry.Nested)
+			entry.Nested = slices.Clone(entry.Nested)
+			s.attachTemplate(entry.Nested, s.fields.nested(*known[i].Items))
 			field.Items = &entry
 		}
 	}

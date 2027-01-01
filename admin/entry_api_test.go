@@ -385,6 +385,28 @@ func TestDataAddressesDoNotGuessWithoutTheCMS(t *testing.T) {
 	}
 }
 
+// cmsWithoutBlocks has no definitions of blocks at all.
+type cmsWithoutBlocks struct{ CMSContentService }
+
+func (cmsWithoutBlocks) BlockDefinitions(context.Context) ([]CMSBlockDefinition, error) {
+	return nil, ErrNotFound
+}
+
+// A host can use the CMS without block definitions. What the fields of an entry say
+// about its blocks counts all the same.
+func TestEntriesDoNotNeedBlockDefinitions(t *testing.T) {
+	adm, panel := &Admin{contentSvc: cmsWithoutBlocks{}}, &Panel{name: "article"}
+	schema, stored := withBlocksForTest(objectForTest(map[string]any{"title": map[string]any{"type": "string"}, "blocked_by": map[string]any{"type": "string"}}),
+		map[string]any{"title": "Before", "blocked_by": "Ada"})
+	shown, err := adm.HideEntryValues(t.Context(), panel, schema, nil, stored)
+	if text := jsonTextForTest(t, shown); err != nil || !strings.Contains(text, "Ada") {
+		t.Errorf("expected the entry, got %s (%v)", text, err)
+	}
+	if _, shown, err = adm.PrepareEntryForm(t.Context(), panel, schema, nil, stored, nil, "en"); err != nil || toString(shown["blocked_by"]) != "Ada" {
+		t.Errorf("expected the values of a form, got %v (%v)", shown, err)
+	}
+}
+
 // secretPanelForTest returns the data addresses of a panel with one secret entry.
 func secretPanelForTest(t *testing.T, show bool, configure func(*Panel)) (*panelBinding, *MemoryRepository) {
 	t.Helper()

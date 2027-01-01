@@ -165,6 +165,10 @@ func isNewValue(field formgenmodel.Field, value any) bool {
 		return isTicked(value)
 	case field.Type == formgenmodel.FieldTypeObject && formgenSendsJSON(field, formgenControl(field)):
 		return value != nil && value != "" // {} is typed on purpose.
+	case field.Items != nil && field.Items.Type == formgenmodel.FieldTypeObject && formgenRows(value) != nil:
+		return slices.ContainsFunc(formgenRows(value), func(entry any) bool {
+			return !isBlankValue(entry) && entry != "{}" // An empty list opens with {} in its first row.
+		})
 	default:
 		return !isBlankValue(value)
 	}

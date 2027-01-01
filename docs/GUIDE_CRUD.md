@@ -1034,8 +1034,14 @@ Everything inside a sensitive object or list is sensitive too. It is enough if o
 definition of the field says so: the schema of the form, the content type of the
 entry, or the panel, and for a block its block definition. With content channels,
 the definition in the default channel always counts as well. If the CMS does not
-know the content type of an entry, every key that nothing describes is hidden. A
-block of an unknown type is hidden where other blocks have sensitive fields.
+know the content type of an entry, every key that nothing describes is hidden,
+except its path. A block of an unknown type is hidden where other blocks have
+sensitive fields.
+
+The `blocks` of an entry always count as blocks, even if its content type describes
+that key in another way. A form that cannot show them as blocks then hides the whole
+list if one of them has a sensitive field. To edit them there, give the field the
+widget `block` or `block-library-picker`.
 
 In a form:
 
@@ -1089,20 +1095,37 @@ cfg := admin.Config{
 Sensitive objects that a form shows as JSON stay hidden there, as they always
 were. A save keeps the values with either setting.
 
+Answers that people can read without signing in never contain sensitive values,
+whatever the setting:
+
+- The public content API and its preview links.
+- The JSON that a website returns for `?format=json` or `Accept: application/json`.
+- The GraphQL delivery services.
+
+They do not say where a value is missing. Filters and search of the public API do
+not find these values either, so nobody can guess them. Every panel of a content
+type counts, whoever asks. The GraphQL delivery services only know the definitions
+of the CMS, so mark a field there and not only in a panel. Where the public API
+needs a sign-in, `ShowSensitiveValues` shows the values there and in preview links
+as well.
+
 **Upgrading:** earlier releases showed these values, and their forms emptied
 sensitive objects with every save. An upgrade hides the values without a change in
-the host. Scripts that read them from the JSON routes need the setting.
+the host. Scripts that read them from the JSON routes need the setting. A frontend
+that reads one from a public answer needs a route of your own, or a field that is
+not sensitive.
 
 This does not replace permissions. These places still contain stored values:
 
 - Whatever commands, subresources, and routes of your own answer.
-- Exports, search results, previews, version comparison, and the translation
-  tools.
+- The values that the templates of a website get. A template decides what it shows.
+- The GraphQL management services. They also store what they receive.
+- Exports, search results, version comparison, and the translation tools.
 - Keys that no definition describes. Before you take a sensitive field out of a
   definition, remove its stored values.
 
-Filters, sorting, and search still use them, so their results can tell something
-about a value.
+Filters, sorting, and search of the admin still use them, so their results can tell
+something about a value.
 
 For the full rendering, overlay, component, and template customization flow, see
 `docs/GUIDE_FORMGEN.md`.
