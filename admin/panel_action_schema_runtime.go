@@ -2,24 +2,27 @@ package admin
 
 import (
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/goliatone/go-admin/internal/primitives"
 )
 
-// Schema returns a basic schema description.
+// Schema returns a basic schema description. All requests share the panel, so
+// each of them gets its own lists and can translate the labels in them.
 func (p *Panel) Schema() Schema {
-	formSchema := buildFormSchema(p.formFields)
+	formFields := clonePanelFields(p.formFields)
+	formSchema := buildFormSchema(formFields)
 	if len(p.formSchema) > 0 {
-		formSchema = mergeFormSchemaWithFields(p.formSchema, p.formFields)
+		formSchema = mergeFormSchemaWithFields(p.formSchema, formFields)
 	}
 	actions := normalizePanelActionsForSchema(p.actions, p.permissions, p.actionDefaultsMode)
 	bulkActions := normalizeBulkActionsForSchema(p.bulkActions, p.permissions, p.actionDefaultsMode)
 	return Schema{
-		ListFields:   p.listFields,
-		FormFields:   p.formFields,
-		DetailFields: p.detailFields,
-		Filters:      p.filters,
+		ListFields:   clonePanelFields(p.listFields),
+		FormFields:   formFields,
+		DetailFields: clonePanelFields(p.detailFields),
+		Filters:      clonePanelFilters(p.filters),
 		Actions:      actions,
 		BulkActions:  bulkActions,
 		Subresources: p.Subresources(),
@@ -39,6 +42,23 @@ func (p *Panel) SchemaWithTheme(theme map[string]map[string]string) Schema {
 		schema.Theme = theme
 	}
 	return schema
+}
+
+func clonePanelFields(fields []Field) []Field {
+	out := slices.Clone(fields)
+	for i := range out {
+		out[i].Options = slices.Clone(out[i].Options)
+	}
+	return out
+}
+
+func clonePanelFilters(filters []Filter) []Filter {
+	out := slices.Clone(filters)
+	for i := range out {
+		out[i].Operators = slices.Clone(out[i].Operators)
+		out[i].Options = slices.Clone(out[i].Options)
+	}
+	return out
 }
 
 func normalizePanelActionsForSchema(actions []Action, perms PanelPermissions, defaultsMode PanelActionDefaultsMode) []Action {

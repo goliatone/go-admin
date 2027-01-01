@@ -63,7 +63,7 @@ Content follows a "One Record per Locale" pattern. Each translation is a separat
 - **Locale Field**: All localizable entities (Pages, Posts) must have a `locale` field.
 - **Translation Group**: The `translation_group_id` field ties related locale variants together.
 - **Create Translation Action**: Panels expose a `create_translation` action to seed new locale variants.
-- **Automatic Translation**: When a `Translator` is provided to `Admin`, field labels, options, and actions are automatically translated if they provide a `LabelKey`.
+- **Automatic Translation**: When a `Translator` is provided to `Admin`, field labels, options, and actions are automatically translated if they provide a `LabelKey`. The data API and Quickstart's list and detail pages use the language of each request. Pages of your own get the same labels from `adm.LocalizedPanelSchema(ctx, panel)`.
 
 ### The `Translator` Interface
 

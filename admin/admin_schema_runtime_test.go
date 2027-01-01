@@ -2,7 +2,12 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
+	"sync"
 	"testing"
+
+	"github.com/goliatone/go-admin/admin/internal/boot"
 )
 
 func TestAdminDecorateSchemaAppliesFeatureMetadataAndMediaHints(t *testing.T) {
@@ -166,5 +171,110 @@ func TestAdminDecorateSchemaForInjectsTabsAndTranslatesLabels(t *testing.T) {
 	}
 	if got := schema.Actions[0].Label; got != "actions.edit:fr" {
 		t.Fatalf("expected translated action label, got %q", got)
+	}
+}
+
+// Requests share the panel. Labels that one of them translates must not turn up
+// in the answer to another one.
+func TestPanelBindingTranslatesLabelsForEachRequestAlone(t *testing.T) {
+	french := map[string]string{"Title": "Titre", "Status": "Statut", "Draft": "Brouillon"}
+	adm := mustNewAdmin(t, Config{BasePath: "/admin", DefaultLocale: "en"}, Dependencies{
+		Translator: menuLocalizationTranslatorStub{values: map[string]string{
+			"fr:fields.title":  french["Title"],
+			"fr:fields.status": french["Status"],
+			"fr:status.draft":  french["Draft"],
+		}},
+	})
+	repo := NewMemoryRepository()
+	record, err := repo.Create(context.Background(), map[string]any{"title": "About"})
+	if err != nil {
+		t.Fatalf("seed record: %v", err)
+	}
+	title := Field{Name: "title", Label: "Title", LabelKey: "fields.title"}
+	status := Field{Name: "status", Label: "Status", LabelKey: "fields.status", Options: []Option{
+		{Value: "draft", Label: "Draft", LabelKey: "status.draft"},
+	}}
+	panel, err := (&PanelBuilder{}).WithRepository(repo).
+		ListFields(title, status).
+		FormFields(title, status).
+		DetailFields(title, status).
+		Filters(Filter{Name: "status", Label: "Status", LabelKey: "fields.status", Options: status.Options}).
+		Build()
+	if err != nil {
+		t.Fatalf("build panel: %v", err)
+	}
+	binding := &panelBinding{admin: adm, name: "items", panel: panel}
+
+	assertLabels := func(locale string) {
+		t.Helper()
+		_, _, listSchema, listForm, _, listErr := binding.List(newPanelBindingMockContext(), locale, boot.ListOptions{Page: 1, PerPage: 10})
+		detail, detailErr := binding.Detail(newPanelBindingMockContext(), locale, toString(record["id"]))
+		if listErr != nil || detailErr != nil {
+			t.Errorf("%s: list: %v, detail: %v", locale, listErr, detailErr)
+			return
+		}
+		for name, answer := range map[string]any{
+			"list schema":   listSchema,
+			"list form":     listForm,
+			"detail schema": detail["schema"],
+			"detail form":   detail["form"],
+		} {
+			encoded, encodeErr := json.Marshal(answer)
+			if encodeErr != nil {
+				t.Errorf("%s: encode %s: %v", locale, name, encodeErr)
+				continue
+			}
+			for want, unwanted := range french {
+				if locale == "fr" {
+					want, unwanted = unwanted, want
+				}
+				if !strings.Contains(string(encoded), `"`+want+`"`) || strings.Contains(string(encoded), `"`+unwanted+`"`) {
+					t.Errorf("%s: expected %q and never %q in the %s, got %s", locale, want, unwanted, name, encoded)
+				}
+			}
+		}
+	}
+
+	for _, locale := range []string{"en", "fr", "en"} {
+		assertLabels(locale)
+	}
+	var requests sync.WaitGroup
+	for _, locale := range []string{"en", "fr", "en", "fr"} {
+		requests.Go(func() {
+			for range 25 {
+				assertLabels(locale)
+			}
+		})
+	}
+	requests.Wait()
+}
+
+func TestLocalizedPanelSchemaKeepsTitlesOfTheFormSchema(t *testing.T) {
+	adm := mustNewAdmin(t, Config{BasePath: "/admin", DefaultLocale: "en"}, Dependencies{Translator: captureTranslator{}})
+	panel, err := (&PanelBuilder{}).WithRepository(NewMemoryRepository()).
+		FormSchema(map[string]any{"properties": map[string]any{
+			"title":  map[string]any{"type": "string"},
+			"status": map[string]any{"type": "string", "title": "Publication state"},
+		}}).
+		FormFields(
+			Field{Name: "title", Label: "Title", LabelKey: "fields.title"},
+			Field{Name: "status", Label: "Status", LabelKey: "fields.status"},
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("build panel: %v", err)
+	}
+
+	titles := func(schema Schema) string {
+		properties := mustAs[map[string]any](schema.FormSchema["properties"])
+		return toString(mustAs[map[string]any](properties["title"])["title"]) + ", " +
+			toString(mustAs[map[string]any](properties["status"])["title"])
+	}
+	ctx := AdminContext{Locale: "fr"}
+	if got, want := titles(adm.LocalizedPanelSchema(ctx, panel)), "fields.title:fr, Publication state"; got != want {
+		t.Errorf("expected titles %q, got %q", want, got)
+	}
+	if got, want := titles((*Admin)(nil).LocalizedPanelSchema(ctx, panel)), "Title, Publication state"; got != want {
+		t.Errorf("expected titles %q without an admin, got %q", want, got)
 	}
 }
