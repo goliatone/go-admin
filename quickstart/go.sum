@@ -180,8 +180,8 @@ github.com/gofiber/utils/v2 v2.6.2/go.mod h1:8ey6lqPABeSEhqoxsh/5dMyUOMHB/rkPagX
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
 github.com/golang-jwt/jwt/v5 v5.3.1/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
 github.com/golang/mock v1.6.0/go.mod h1:p6yTPP+5HYm5mzsMV8JkE6ZKdX+/wYM6Hr+LicevLPs=
-github.com/goliatone/go-admin v0.149.3 h1:V655ezgssmDANP5y6zG8qLmQ2DxpjB0SimYSLMLA6M4=
-github.com/goliatone/go-admin v0.149.3/go.mod h1:mQjoKfH7SQxH9OyRrmo4mAIiJL8xEvIvI0UDSNQsnWU=
+github.com/goliatone/go-admin v0.150.0 h1:sE0a2TGwLDUqIwWDhS79wXs9J6g+NcR96QQpQYebPQ8=
+github.com/goliatone/go-admin v0.150.0/go.mod h1:mQjoKfH7SQxH9OyRrmo4mAIiJL8xEvIvI0UDSNQsnWU=
 github.com/goliatone/go-auth v0.49.0 h1:FbAat9hU7ElPX1zSV5otrPuZrjhM1UOKZXIAn7SchaE=
 github.com/goliatone/go-auth v0.49.0/go.mod h1:EkoilPfgB9b7ujK5DKfhHGBichISXn6CA/QEVjPGIz0=
 github.com/goliatone/go-auth/adapters/featuregate v0.49.0 h1:58yhUVz6EQ+GrAKLvQPRnWQrMSvfcs7xaH3j2dHjSsM=

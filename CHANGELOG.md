@@ -1,6 +1,36 @@
 # Changelog
 
+# [0.150.0](https://github.com/goliatone/go-admin/compare/v0.149.3...v0.150.0) - (2027-01-01)
+
+## <!-- 29 -->👷 CI/CD
+
+- Use request-local panel labels throughout Quickstart content pages
+
+Apply the request locale to list, detail, bulk action and edit views. Exercise language isolation and list round trips while maintaining compatibility with the previous root module. ([791bb6f](https://github.com/goliatone/go-admin/commit/791bb6fbb1390c49b50899ca4d6af240ed3f0cb4))  - (goliatone)
+- Localize panel schemas without sharing labels across requests
+
+Copy panel fields, filters and options before translation. Expose LocalizedPanelSchema for host pages and preserve explicit form titles. ([0be4565](https://github.com/goliatone/go-admin/commit/0be456587a33e6ef90cf72e9cd1838662fd83db5))  - (goliatone)
+
+## <!-- 30 -->📝 Other
+
+- Keep untouched block values typed when saving or moving blocks
+
+Read JSON controls as structured values, retain the original types of unchanged controls, and initialize editors for newly added blocks. Include regression tests and rebuilt browser assets. ([a7931b5](https://github.com/goliatone/go-admin/commit/a7931b5061541a260ca95b5b7cc021eea2d1debc))  - (goliatone)
+- Preserve stored JSON objects and lists through form rendering and saves
+
+Prepare JSON values on a copy for whole-field editors, preserve sensitive-field handling, and restore structured values submitted through Quickstart text controls. Expose the generator option through the admin facade and document custom generator setup. ([fe1eea0](https://github.com/goliatone/go-admin/commit/fe1eea0610928ec582124c53675012251df2d7b5))  - (goliatone)
+- Render field titles and untyped lists and preserve stored gallery values
+
+Prepare form labels and list editors on a schema copy. Submit each stored picture separately and make the media library visible when opened. Cover the rendered forms and browser assets. ([0594191](https://github.com/goliatone/go-admin/commit/05941910c31a07674c116a206b6b07dc63aeccce))  - (goliatone)
+
 # [0.149.3](https://github.com/goliatone/go-admin/compare/v0.149.2...v0.149.3) - (2026-12-31)
+
+
+New patch release: v0.149.3
+
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.149.3 ([6dd8f40](https://github.com/goliatone/go-admin/commit/6dd8f408afdaffeee3fbaf3d96d13b20e733b1bd))  - (goliatone)
 
 ## <!-- 29 -->👷 CI/CD
 
