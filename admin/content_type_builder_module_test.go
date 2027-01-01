@@ -2,10 +2,16 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"net/url"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
 	formgenrender "github.com/goliatone/go-formgen/pkg/render"
+	nethtml "golang.org/x/net/html"
 )
 
 func TestSchemaHasPreviewableFields(t *testing.T) {
@@ -162,6 +168,256 @@ func TestFormgenSchemaValidator_RenderForm_UsesBlockLibraryPickerComponent(t *te
 	if strings.Contains(html, `name="blocksItem"`) {
 		t.Fatalf("expected no blocksItem fallback JSON editor in html: %s", html)
 	}
+}
+
+func TestFormgenSchemaValidator_RenderForm_ShowsTitlesAsLabels(t *testing.T) {
+	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
+	if err != nil {
+		t.Fatalf("validator init failed: %v", err)
+	}
+	schema := map[string]any{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type":    "object",
+		"$defs": map[string]any{
+			"tone": map[string]any{"type": "string", "x-formgen": map[string]any{"helpText": "Friendly or formal"}},
+		},
+		"properties": map[string]any{
+			"title":    map[string]any{"type": "string", "title": "Headline"},
+			"teaser":   map[string]any{"type": "string", "title": "Short <b>text</b>", "x-formgen": map[string]any{"helpText": "Two lines at most"}},
+			"seo_text": map[string]any{"type": "string", "title": " "},
+			"slug":     map[string]any{"type": "string", "title": "Unused", "x-formgen": map[string]any{"label": "Address"}},
+			"mood":     map[string]any{"type": "string", "title": "Unused", "x-formgen-label": "Feeling"},
+			"status":   map[string]any{"type": "string", "title": "Unused"},
+			"tone":     map[string]any{"$ref": "#/$defs/tone", "title": "Unused"},
+			"links": map[string]any{"type": "array", "title": "Web links", "items": map[string]any{
+				"type":       "object",
+				"title":      "Web link",
+				"properties": map[string]any{"url": map[string]any{"type": "string", "title": "Web address"}},
+			}},
+		},
+	}
+	given := deepCloneAnyMap(schema)
+
+	html, err := validator.RenderForm(
+		context.Background(),
+		schema,
+		SchemaValidationOptions{Slug: "page", UISchema: map[string]any{"overrides": []any{
+			map[string]any{"path": "#/properties/status", "x-formgen": map[string]any{"label": "Publication"}},
+		}}},
+		formgenrender.RenderOptions{Values: map[string]any{"links": []any{map[string]any{"url": "/about"}}}},
+	)
+	if err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+
+	labels := map[string]string{}
+	for _, match := range regexp.MustCompile(`id="fg-([^"]+)-label"[^>]*>([^<]*)`).FindAllStringSubmatch(html, -1) {
+		labels[match[1]] = strings.TrimSpace(match[2])
+	}
+	for field, want := range map[string]string{
+		"title":       "Headline",
+		"teaser":      "Short &lt;b&gt;text&lt;/b&gt;",
+		"seo_text":    "Seo Text",
+		"slug":        "Address",
+		"mood":        "Feeling",
+		"status":      "Publication",
+		"tone":        "Tone",
+		"links":       "Web links",
+		"links-0":     "Web link",
+		"links-0-url": "Web address",
+	} {
+		if labels[field] != want {
+			t.Errorf("expected label %q for %s, got %q", want, field, labels[field])
+		}
+	}
+	for _, help := range []string{"Friendly or formal", "Two lines at most"} {
+		if !strings.Contains(html, help) {
+			t.Errorf("expected the label to leave help text %q in html: %s", help, html)
+		}
+	}
+	if !reflect.DeepEqual(schema, given) {
+		t.Errorf("expected the given schema to stay as it is, got %v", schema)
+	}
+}
+
+// Fields of a panel say neither what a list contains nor how to edit it.
+func TestFormgenSchemaValidator_RenderForm_OpensListsOfPanelFields(t *testing.T) {
+	stored := []any{"news", float64(7), map[string]any{"_type": "hero", "title": "Q & A"}}
+	for fieldType, component := range map[string]string{
+		"array":                "json_editor",
+		"repeater":             "json_editor",
+		"block":                "json_editor",
+		"blocks":               "json_editor",
+		"media-gallery":        "json_editor", // without a media library
+		"block-library":        "block-library-picker",
+		"block-library-picker": "block-library-picker",
+	} {
+		t.Run(fieldType, func(t *testing.T) {
+			panel, err := (&PanelBuilder{}).WithRepository(NewMemoryRepository()).
+				FormFields(Field{Name: "title", Label: "Title", Type: "text"}, Field{Name: "entries", Label: "Entries", Type: fieldType}).
+				Build()
+			if err != nil {
+				t.Fatalf("build panel: %v", err)
+			}
+			for name, want := range map[string][]any{"new": {}, "stored": stored} {
+				values := map[string]any{}
+				if len(want) > 0 {
+					values["entries"] = want
+				}
+				html := renderFormForTest(t, panel.Schema().FormSchema, values)
+				if !strings.Contains(html, `data-component="`+component+`"`) {
+					t.Errorf("%s: expected component %s in html: %s", name, component, html)
+				}
+				got := []any{}
+				if raw := submittedByForm(t, html)["entries"]; len(raw) != 1 {
+					t.Errorf("%s: expected one value for the list, got %q", name, raw)
+				} else if err := json.Unmarshal([]byte(raw[0]), &got); err != nil && (raw[0] != "" || len(want) > 0) {
+					t.Errorf("%s: read list %q: %v", name, raw[0], err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s: expected entries %v, got %v", name, want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestFormgenSchemaValidator_RenderForm_OpensNestedListsWithoutItems(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"seo": map[string]any{"type": "object", "properties": map[string]any{
+				"keywords": map[string]any{"type": "array", "description": "Words people search for"},
+			}},
+			"links": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{
+				"tags": map[string]any{"type": []any{"array", "null"}},
+			}}},
+			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		},
+	}
+	given := deepCloneAnyMap(schema)
+
+	html := renderFormForTest(t, schema, map[string]any{
+		"seo":   map[string]any{"keywords": []any{"notes"}},
+		"links": []any{map[string]any{"tags": []any{"home"}}},
+		"names": []any{"Ada", "Grace"},
+	})
+
+	if count := strings.Count(html, `data-component="json_editor"`); count != 2 {
+		t.Errorf("expected an editor for both lists without items, got %d in html: %s", count, html)
+	}
+	for _, hint := range []string{">Words people search for</p>", ">One row per entry.</p>"} {
+		if count := strings.Count(html, hint); count != 1 {
+			t.Errorf("expected hint %s once, got %d in html: %s", hint, count, html)
+		}
+	}
+	got := submittedByForm(t, html)
+	for name, want := range map[string]string{
+		"seo.keywords":  `["notes"]`,
+		"links[0].tags": `["home"]`,
+		"names[0]":      "Ada",
+		"names[1]":      "Grace",
+	} {
+		if text := strings.Join(strings.Fields(got.Get(name)), ""); text != want {
+			t.Errorf("expected %s for %s, got %s", want, name, text)
+		}
+	}
+	if !reflect.DeepEqual(schema, given) {
+		t.Errorf("expected the given schema to stay as it is, got %v", schema)
+	}
+}
+
+func TestFormgenSchemaValidator_RenderForm_RejectsOtherListsWithoutItems(t *testing.T) {
+	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
+	if err != nil {
+		t.Fatalf("validator init failed: %v", err)
+	}
+	for name, hints := range map[string]map[string]any{
+		"widget":       {"x-formgen": map[string]any{"widget": "chips"}},
+		"component":    {"x-formgen": map[string]any{"component.name": "file_uploader"}},
+		"relationship": {"x-relationships": map[string]any{"type": "hasMany", "target": "tags"}},
+	} {
+		list := map[string]any{"type": "array"}
+		maps.Copy(list, hints)
+		_, err := validator.RenderForm(context.Background(), map[string]any{
+			"$schema":    "https://json-schema.org/draft/2020-12/schema",
+			"type":       "object",
+			"properties": map[string]any{"entries": list},
+		}, SchemaValidationOptions{Slug: "page"}, formgenrender.RenderOptions{})
+		if err == nil || !strings.Contains(err.Error(), "array schema requires items") {
+			t.Errorf("%s: expected the form to ask for items, got %v", name, err)
+		}
+	}
+}
+
+func TestFormgenSchemaValidator_RenderForm_ShowsStoredGallery(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"cover":   map[string]any{"type": "string", "x-formgen": map[string]any{"widget": "media-picker"}},
+			"gallery": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "x-formgen": map[string]any{"widget": "media-picker"}},
+		},
+	}
+	for name, stored := range map[string][]string{
+		"empty": {},
+		"one":   {"/media/a.jpg"},
+		"three": {"/media/c.jpg", "/media/a.jpg", `/media/"b" & <more>.jpg`},
+	} {
+		html := renderFormForTest(t, schema, map[string]any{"cover": "/media/cover.jpg", "gallery": stored})
+		got := submittedByForm(t, html)
+		want := url.Values{"cover": {"/media/cover.jpg"}, "gallery": stored}
+		if len(stored) == 0 {
+			want["gallery"] = []string{""}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: expected %q, got %q", name, want, got)
+		}
+	}
+}
+
+func renderFormForTest(t *testing.T, schema, values map[string]any) string {
+	t.Helper()
+	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
+	if err != nil {
+		t.Fatalf("validator init failed: %v", err)
+	}
+	document := maps.Clone(schema)
+	document["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+	html, err := validator.RenderForm(context.Background(), document, SchemaValidationOptions{Slug: "page"}, formgenrender.RenderOptions{Values: values})
+	if err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	return html
+}
+
+// submittedByForm returns what a browser sends when nobody touches the form.
+func submittedByForm(t *testing.T, form string) url.Values {
+	t.Helper()
+	root, err := nethtml.Parse(strings.NewReader(form))
+	if err != nil {
+		t.Fatalf("parse form: %v", err)
+	}
+	values := url.Values{}
+	for node := range root.Descendants() {
+		attributes := map[string]string{}
+		for _, attribute := range node.Attr {
+			attributes[attribute.Key] = attribute.Val
+		}
+		if _, disabled := attributes["disabled"]; disabled || attributes["name"] == "" {
+			continue
+		}
+		switch node.Data {
+		case "input":
+			values.Add(attributes["name"], attributes["value"])
+		case "textarea":
+			text := ""
+			if node.FirstChild != nil {
+				text = node.FirstChild.Data
+			}
+			values.Add(attributes["name"], text)
+		}
+	}
+	return values
 }
 
 func TestFormgenSchemaValidator_RenderForm_UsesPermissionMatrixComponent(t *testing.T) {

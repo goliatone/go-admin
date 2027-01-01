@@ -1,0 +1,48 @@
+{# Replaces the template of go-formgen, which prints a stored list as text such as "<[]interface {} Value>". #}
+{# The browser code reads one input for each value and writes all of them back when the form opens. #}
+{% set is_list = field.type == "array" -%}
+{% set data_attrs = field.metadata.__data_attrs -%}
+{% set validation_state = field.metadata["validation.state"] -%}
+{% set readonly_value = field.readonly or field.uiHints.readonly == "true" or field.metadata.readonly == "true" or field.metadata["prefill.readonly"] == "true" -%}
+{% set disabled_value = field.disabled or field.uiHints.disabled == "true" or field.metadata.disabled == "true" or field.metadata["prefill.disabled"] == "true" -%}
+{% set provenance = field.metadata["prefill.provenance"] -%}
+{% set control_id = field.metadata["control.id"] -%}
+{% if not control_id %}
+{% set control_id = "fg-"|add:field.name %}
+{% endif %}
+{% set control_name = field.metadata["control.name"] -%}
+{% if not control_name %}
+{% set control_name = field.name %}
+{% endif %}
+{% set control_omit_name = field.metadata["control.omitName"] == "true" -%}
+{% set first_value = field.default -%}
+{% if is_list %}
+{% set first_value = field.default.0 %}
+{% endif %}
+<div data-media-picker-shell="true" class="space-y-3">
+  <input
+    type="text"
+    id="{{ control_id }}"
+    {% if not control_omit_name %}
+    name="{{ control_name }}"
+    {% endif %}
+    class="py-3 px-4 block w-full border border-gray-200 rounded-lg text-sm focus:border-blue-500 focus:ring-blue-500 disabled:opacity-50 disabled:pointer-events-none dark:bg-slate-900 dark:border-gray-700 dark:text-gray-400 dark:focus:ring-gray-600"
+    {% if field.placeholder %}placeholder="{{ field.placeholder }}"{% endif %}
+    {% if field.required %}required{% endif %}
+    {% if disabled_value %}disabled{% endif %}
+    {% if readonly_value %}readonly{% endif %}
+    {% if readonly_value %}aria-readonly="true"{% endif %}
+    {% if first_value %}value="{{ first_value }}"{% endif %}
+    {% if validation_state == "invalid" %}aria-invalid="true"{% endif %}
+    {% if provenance %}data-prefill-provenance="{{ provenance }}"{% endif %}
+    {% if data_attrs %}{{ data_attrs|safe }}{% endif %}
+  >
+  {% if is_list and not control_omit_name %}
+  {% for value in field.default %}
+  {% if not forloop.First %}
+  <input type="hidden" name="{{ control_name }}" value="{{ value }}"{% if disabled_value %} disabled{% endif %}>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
+  <div data-media-picker-root="true"></div>
+</div>

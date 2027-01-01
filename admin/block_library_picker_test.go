@@ -580,6 +580,27 @@ func TestBlockDefinitionsFromLibrary_HTMLRendered(t *testing.T) {
 	}
 }
 
+func TestBlockLibraryRenderFunc_ShowsTitlesAsLabels(t *testing.T) {
+	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
+	if err != nil {
+		t.Fatalf("validator init failed: %v", err)
+	}
+	html, err := blockLibraryRenderFunc(context.Background(), validator)(blockLibraryRenderInput{
+		Slug: "hero",
+		Schema: map[string]any{
+			"$schema":    "https://json-schema.org/draft/2020-12/schema",
+			"type":       "object",
+			"properties": map[string]any{"headline": map[string]any{"type": "string", "title": "Main line"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	if !strings.Contains(html, "Main line") || strings.Contains(html, "Headline") {
+		t.Errorf("expected the title of the field as its label, got %q", html)
+	}
+}
+
 func TestBlockDefinitionsFromLibrary_NilRenderChild(t *testing.T) {
 	content := NewInMemoryContentService()
 	seedBlockDefinitions(t, content)

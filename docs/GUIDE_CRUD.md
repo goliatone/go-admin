@@ -864,8 +864,9 @@ Panels supply form schema two ways:
   `FormFields(...)`.
 
 Use `FormFields(...)` for flat CRUD forms. Use `FormSchema(...)` when the form
-needs nested objects, arrays, custom component configuration, relationship
-widgets, media value-mode control, or content-type authored schemas.
+needs nested objects, typed arrays, custom component configuration,
+relationship widgets, media value-mode control, or content-type authored
+schemas.
 
 Example:
 

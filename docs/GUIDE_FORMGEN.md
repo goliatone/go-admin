@@ -62,7 +62,7 @@ builder.FormFields(
 )
 ```
 
-Use `FormSchema(...)` when the form needs nested objects, arrays, custom component configuration, relationship widgets, media value-mode control, or content-type authored schemas:
+Use `FormSchema(...)` when the form needs nested objects, typed arrays, custom component configuration, relationship widgets, media value-mode control, or content-type authored schemas:
 
 ``` go
 builder.FormSchema(map[string]any{
@@ -89,6 +89,7 @@ builder.FormSchema(map[string]any{
 
 The current `FormFields(...)` conversion maps:
 
+- `Field.Label` -\> JSON Schema `title`.
 - `Field.Required` -\> JSON Schema `required`.
 - `Field.ReadOnly` -\> `readOnly` and `read_only`.
 - `Field.Hidden` -\> `x-hidden`.
@@ -98,6 +99,16 @@ The current `FormFields(...)` conversion maps:
 - `block`, `blocks` -\> `block`.
 - `block-library-picker`, `block-library` -\> `block-library-picker`.
 - `jsonschema`, `json-schema`, `schema` -\> `schema-editor`.
+
+List fields open in an editor for the whole list:
+
+- `media-gallery` -\> the media picker for several files. Without a media library it opens in the list editor.
+- `block-library`, `block-library-picker` -\> the block picker.
+- `array`, `block`, `blocks`, `repeater` -\> the list editor with one row per entry. An entry can be text, a number, a boolean, an object, or a list.
+
+Arrays in `FormSchema(...)` without `items` open the same way. Arrays with any other widget, with a component, or with a relationship must declare their `items`; go-formgen rejects the form otherwise.
+
+Forms label each field with its `title`. An explicit `x-formgen.label` or a label from the UI schema takes precedence. Without any of them, go-formgen builds the label from the name of the field.
 
 If `Permissions.Create` is set and the panel uses canonical UI routes, the builder must have a renderable form schema. For custom-owned pages, set `WithUIRouteMode(admin.PanelUIRouteModeCustom)` and register the HTML routes yourself.
 

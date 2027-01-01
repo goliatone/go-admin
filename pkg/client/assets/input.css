@@ -1239,6 +1239,12 @@
     width: 2rem;
   }
 
+  /* The library window of go-formgen's media picker opens through the hidden
+     attribute but keeps its "hidden" class, which would leave it invisible. */
+  [data-media-picker-modal]:not([hidden]) {
+    display: flex;
+  }
+
   /* ================================================================
      Badge System — shared across datatable, content-type-builder, etc.
      Imported by src/shared/badge.ts for HTML generation.

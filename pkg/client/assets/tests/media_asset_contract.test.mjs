@@ -39,3 +39,10 @@ test('media bundle can be imported outside the browser', async () => {
   const mod = await import(pathToFileURL(DIST_BUNDLE_PATH).href);
   assert.equal(typeof mod.initMediaPages, 'function');
 });
+
+test('built admin CSS shows the opened library window of a media picker', () => {
+  for (const file of ['output.css', 'dist/output.css']) {
+    const css = readFileSync(resolve(ASSETS_DIR, file), 'utf-8');
+    assert.match(css, /\[data-media-picker-modal\]:not\(\[hidden\]\)\{display:flex\}/, file);
+  }
+});

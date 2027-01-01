@@ -1455,7 +1455,87 @@ func normalizeFormgenSchemaCompatibility(schema map[string]any) map[string]any {
 	}
 	out := deepCloneAnyMap(schema)
 	normalizeFormgenSchemaValue(out)
+	completeFormgenFields(out)
 	return out
+}
+
+// completeFormgenFields adds what go-formgen needs from every field of a form,
+// nested ones included: its label, and what a list contains.
+func completeFormgenFields(value any) {
+	switch schema := value.(type) {
+	case []any:
+		for _, branch := range schema {
+			completeFormgenFields(branch)
+		}
+	case map[string]any:
+		for _, key := range []string{"oneOf", "anyOf"} {
+			completeFormgenFields(schema[key])
+		}
+		for _, definition := range primitives.MapFromAnyEmpty(schema["$defs"]) {
+			completeFormgenList(primitives.MapFromAnyEmpty(definition))
+			completeFormgenFields(definition)
+		}
+		fields := []any{schema["items"]}
+		for _, field := range primitives.MapFromAnyEmpty(schema["properties"]) {
+			fields = append(fields, field)
+		}
+		for _, field := range fields {
+			labelFormgenField(primitives.MapFromAnyEmpty(field))
+			completeFormgenList(primitives.MapFromAnyEmpty(field))
+			completeFormgenFields(field)
+		}
+	}
+}
+
+// completeFormgenList says what a list contains where the schema does not, as in
+// the schemas of panel fields. go-formgen rejects the whole form otherwise. The
+// list opens in the media picker, the block picker or the JSON editor. With any
+// other widget, or as a relationship, it has to declare its items itself.
+func completeFormgenList(field map[string]any) {
+	if schemaFieldType(field) != "array" || field["items"] != nil || field["$ref"] != nil {
+		return
+	}
+	hints := ensureExtensionObject(field, "x-formgen")
+	widget := toString(hints["widget"])
+	// Only entries declared as objects keep their type.
+	items := map[string]any{"type": "object"}
+	switch {
+	case normalizeFieldTypeKey(widget) == "media-picker":
+		items["type"] = "string"
+	case hasBlockLibraryWidgetHint(field), isBlockLibraryWidget(field["x-formgen:widget"]):
+		ensureBlockPickerComponentHints(field, nil)
+	case widget != "", toString(hints["component.name"]) != "", field["x-relationships"] != nil:
+		return
+	default:
+		config := map[string]any{"mode": "hybrid", "activeView": "gui"}
+		if toString(field["description"]) == "" {
+			config["schemaHint"] = "One row per entry."
+		}
+		hints["component.name"] = components.NameJSONEditor
+		hints["component.config"] = config
+		if field["default"] == nil {
+			field["default"] = []any{}
+		}
+	}
+	field["items"] = items
+}
+
+// labelFormgenField turns the title of a field into its label. go-formgen reads
+// labels only from its own extension and otherwise builds them from the name of
+// the field. A field that refers to a definition stays as it is, because hints
+// next to a reference would replace those of the definition.
+func labelFormgenField(field map[string]any) {
+	title, ok := field["title"].(string)
+	if !ok || strings.TrimSpace(title) == "" || field["$ref"] != nil {
+		return
+	}
+	if field["x-formgen"] == nil {
+		field["x-formgen"] = map[string]any{}
+	}
+	hints, ok := field["x-formgen"].(map[string]any)
+	if ok && strings.TrimSpace(toString(hints["label"])) == "" {
+		hints["label"] = strings.TrimSpace(title)
+	}
 }
 
 func deepCloneAnyMap(in map[string]any) map[string]any {
