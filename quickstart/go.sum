@@ -210,8 +210,8 @@ github.com/goliatone/go-export/adapters/template/go-template v0.12.0 h1:kFxVj3BB
 github.com/goliatone/go-export/adapters/template/go-template v0.12.0/go.mod h1:42K8vUfx8qtQNCY7aCAoI58b2MpCSedt2aSGHWyB+7E=
 github.com/goliatone/go-featuregate v0.6.3 h1:26HQTNn+ATauJJV05+fUhOk0aHvyMr7DfRdv5T3Ezao=
 github.com/goliatone/go-featuregate v0.6.3/go.mod h1:7iWrBPsR1K3dM50Kprdy0vyi1Wrkrobp5c86SGHEEzM=
-github.com/goliatone/go-formgen v0.35.1 h1:P+mhCPzfAuI2VUxHwAN5c3Hre+CgxTR9tOXjPW6agXo=
-github.com/goliatone/go-formgen v0.35.1/go.mod h1:7ehrZ7l0UwL4YYIxpjYl5UqgeVYcLk7r1lL4hWJOm4s=
+github.com/goliatone/go-formgen v0.35.2 h1:2mvydULwNPQcIABixtUaQiT+s0ymij8+KbyPJkJF67E=
+github.com/goliatone/go-formgen v0.35.2/go.mod h1:7ehrZ7l0UwL4YYIxpjYl5UqgeVYcLk7r1lL4hWJOm4s=
 github.com/goliatone/go-i18n v0.5.0 h1:xc2mYv0XWoMHpfyDj6JEJS53cUUDCvAtSjieG2OYdBc=
 github.com/goliatone/go-i18n v0.5.0/go.mod h1:lg0zlUwItVZAXUJPWywuFKtgL75eGSJFBfyIfhDekoU=
 github.com/goliatone/go-job v0.20.0 h1:F16mOp+Gc84Xb/b+RxFPUK/HJuoTCHWcY0YfG4fLr4U=

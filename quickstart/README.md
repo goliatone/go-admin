@@ -2296,7 +2296,7 @@ r.Get(path.Join(cfg.BasePath, "api", "debug", "scope"), wrapAuthed(quickstart.Sc
 - The preferences guide covers module behavior, traces, and clear semantics.
 - If you want quickstart to build the repo (for example, to enable caching), pass `WithGoUsersPreferencesRepositoryFactory` to `NewAdmin`.
 - Use `NewPreferencesModule` with `WithPreferencesSchemaPath` to override the form schema (file path or a directory containing `schema.json`).
-- Use `WithPreferencesJSONEditorStrict(true)` to refuse lists and single values in `raw_ui` in the browser already. Broken JSON never leaves the JSON editor, except with go-formgen v0.35.1, which needs the strict mode for that. Server-side validation applies in every case.
+- Use `WithPreferencesJSONEditorStrict(true)` to refuse lists and single values in `raw_ui` in the browser already. Broken JSON never leaves the JSON editor. Server-side validation applies in every case.
 
 ```go
 prefsStore, err := quickstart.NewGoUsersPreferencesStore(preferenceRepo)
