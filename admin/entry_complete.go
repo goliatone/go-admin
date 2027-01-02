@@ -83,11 +83,16 @@ func (c entryCompleter) field(out map[string]any, field formgenmodel.Field, stor
 	case sent:
 		value = c.value(field, value, old, place.at(field.Name, primitives.FirstNonEmptyRaw(field.Label, field.Name)))
 		c.shown(out, field, value, old, had)
-	case drawn && c.kind(field) == entryRows && !lockedField(field) && !lockedField(*field.Items):
+	case drawn && c.canLoseRows(field):
 		out[field.Name] = []any{}
 	case inside && had:
 		c.unsent(out, field, old)
 	}
+}
+
+// canLoseRows reports whether a form lets people remove every row of a field.
+func (c entryCompleter) canLoseRows(field formgenmodel.Field) bool {
+	return c.kind(field) == entryRows && !lockedField(field) && !lockedField(*field.Items)
 }
 
 // shown stores what a form has sent for a field whose value it has shown. A field

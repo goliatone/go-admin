@@ -97,13 +97,8 @@ func (d entryDefinitions) fields(form entryDefinition, record map[string]any, vi
 	}
 	hasBlocks := embedsBlocks(record)
 	fields = entryFields{view: view, show: d.admin.config.ShowSensitiveValues, hasSecrets: unknown || view != entryAPI}
-	for i := 0; i < len(definitions) && !fields.hasSecrets; i++ {
-		if fields.hasSecrets, err = d.hasSecrets(definitions[i]); err != nil {
-			return fields, false, err
-		}
-	}
-	if hasBlocks && !fields.hasSecrets {
-		if fields.hasSecrets, err = d.libraryHasSecrets(); err != nil {
+	if !fields.hasSecrets {
+		if fields.hasSecrets, err = d.anyHasSecrets(definitions, hasBlocks); err != nil {
 			return fields, false, err
 		}
 	}
@@ -121,6 +116,20 @@ func (d entryDefinitions) fields(form entryDefinition, record map[string]any, vi
 		fields.library, err = d.library()
 	}
 	return fields, unknown, err
+}
+
+// anyHasSecrets reports whether one of the definitions of an entry has secrets, or
+// the library if the entry has blocks.
+func (d entryDefinitions) anyHasSecrets(definitions []entryDefinition, hasBlocks bool) (bool, error) {
+	for _, definition := range definitions {
+		if found, err := d.hasSecrets(definition); found || err != nil {
+			return found, err
+		}
+	}
+	if !hasBlocks {
+		return false, nil
+	}
+	return d.libraryHasSecrets()
 }
 
 // panels returns the panels whose fields count for an entry. Those with only its

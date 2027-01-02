@@ -394,36 +394,36 @@ func (a *Admin) handlePublicPreview(c router.Context) error {
 		ctx = WithEnvironment(ctx, env)
 	}
 
-	entries := a.siteEntries(WithContentChannel(ctx, env))
-	content, err := a.contentSvc.Content(ctx, token.ContentID, locale)
+	shown, err := a.previewedEntry(ctx, a.siteEntries(WithContentChannel(ctx, env)), entityType, token.ContentID, locale)
+	if err != nil {
+		return writeError(c, err)
+	}
+	return writeJSON(c, shown)
+}
+
+// previewedEntry returns the entry or the page of a preview link without its secrets.
+func (a *Admin) previewedEntry(ctx context.Context, entries publicEntries, entityType, id, locale string) (any, error) {
+	content, err := a.contentSvc.Content(ctx, id, locale)
 	if content != nil && matchesContentType(CMSContent{ContentTypeSlug: CMSPageContentTypeSlug}, entityType) &&
 		!IsCMSPageContentRecord(content.ContentType, content.ContentTypeSlug) {
 		content = nil // In memory, a page and another entry can share an id.
 	}
 	if err == nil && content != nil {
 		applyEmbeddedBlocksToContent(content)
-		shown, hideErr := entries.content(*content)
-		if hideErr != nil {
-			return writeError(c, hideErr)
-		}
-		return writeJSON(c, shown)
+		return entries.content(*content)
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
-		return writeError(c, err)
+		return nil, err
 	}
-	page, err := a.contentSvc.Page(ctx, token.ContentID, locale)
+	page, err := a.contentSvc.Page(ctx, id, locale)
 	if err != nil {
-		return writeError(c, err)
+		return nil, err
 	}
-	if page != nil {
-		applyEmbeddedBlocksToPage(page)
-		shown, hideErr := entries.page(*page)
-		if hideErr != nil {
-			return writeError(c, hideErr)
-		}
-		return writeJSON(c, shown)
+	if page == nil {
+		return nil, ErrNotFound
 	}
-	return writeError(c, ErrNotFound)
+	applyEmbeddedBlocksToPage(page)
+	return entries.page(*page)
 }
 
 func (a *Admin) parseSiteRequestOptions(c router.Context, includeContributionsDefault bool) siteRequestOptions {

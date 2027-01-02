@@ -2,6 +2,7 @@ package quickstart
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,6 +53,23 @@ func editorialTextareas(properties, values map[string]any, sensitive []string) [
 	return fields
 }
 
+// editorialForm returns the schema of an editorial panel without the fields that its
+// page shows itself, and those of them that are texts.
+func (h *contentEntryHandlers) editorialForm(ctx context.Context, panel *admin.Panel, schema, uiSchema, values map[string]any, isEdit bool) (map[string]any, []editorialTextarea, error) {
+	schema = deepCloneAnyMap(schema)
+	properties := editorialProperties(schema)
+	delete(properties, "status")
+	delete(properties, "locale")
+	if isEdit {
+		delete(properties, "slug")
+	}
+	sensitive, err := h.sensitiveFields(ctx, panel, schema, uiSchema)
+	if err != nil {
+		return nil, nil, err
+	}
+	return schema, editorialTextareas(properties, values, sensitive), nil
+}
+
 //nolint:funlen // This renderer assembles a single cohesive form view model.
 func (h *contentEntryHandlers) renderForm(
 	c router.Context,
@@ -79,10 +97,11 @@ func (h *contentEntryHandlers) renderForm(
 	if resourceItem, err = h.withoutSensitiveValues(requestCtx, panel, schema, uiSchema, resourceItem); err != nil {
 		return err
 	}
-	resourceItem = contentEntryAttachTranslationFamilyLink(resourceItem, h.adminURLs(), h.translationUX && contentEntryPanelSupportsTranslationUX(panel), adminCtx.Channel)
+	translationUX := h.translationUX && contentEntryPanelSupportsTranslationUX(panel)
+	resourceItem = contentEntryAttachTranslationFamilyLink(resourceItem, h.adminURLs(), translationUX, adminCtx.Channel)
 	baseSlug := contentTypeSlug(contentType, panelName)
 	routes := newContentEntryRoutes(h.cfg.BasePath, baseSlug, adminCtx.Channel)
-	resourceItem = contentEntryAttachTranslationLocaleLinks(resourceItem, routes, isEdit, h.translationUX && contentEntryPanelSupportsTranslationUX(panel))
+	resourceItem = contentEntryAttachTranslationLocaleLinks(resourceItem, routes, isEdit, translationUX)
 	formAction := routes.formAction(c, panel, adminCtx, resourceItem, isEdit)
 	opts := admin.SchemaValidationOptions{
 		Slug:     formAction,
@@ -91,18 +110,9 @@ func (h *contentEntryHandlers) renderForm(
 	renderOpts := formgenrender.RenderOptions{Values: values}
 	var textareas []editorialTextarea
 	if panel.HasEditorialBinding() {
-		schema = deepCloneAnyMap(schema)
-		properties := editorialProperties(schema)
-		delete(properties, "status")
-		delete(properties, "locale")
-		if isEdit {
-			delete(properties, "slug")
+		if schema, textareas, err = h.editorialForm(requestCtx, panel, schema, uiSchema, values, isEdit); err != nil {
+			return err
 		}
-		sensitive, hideErr := h.sensitiveFields(requestCtx, panel, schema, uiSchema)
-		if hideErr != nil {
-			return hideErr
-		}
-		textareas = editorialTextareas(properties, values, sensitive)
 		renderOpts.RenderMode = formgenrender.RenderModeFields
 		previewURL = ""
 		c.SetHeader("Cache-Control", "private, no-store")

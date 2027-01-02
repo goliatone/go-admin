@@ -116,11 +116,17 @@ func (e entryFields) hidesValue(field formgenmodel.Field, value any) bool {
 	if e.show || isEmptyValue(value) || !formgenSensitive(field) && (kind != entryBlocks || !e.libraryHasSecrets()) {
 		return false
 	}
+	return e.isMisshapen(field, value)
+}
+
+// isMisshapen reports whether a value is not the object or the list of rows that its
+// field describes. In a secret list, every row has to be an object.
+func (e entryFields) isMisshapen(field formgenmodel.Field, value any) bool {
 	isNoObject := func(value any) bool {
 		_, ok := formgenObject(value)
 		return value != nil && !ok
 	}
-	switch kind {
+	switch e.kind(field) {
 	case entryObject:
 		return isNoObject(value)
 	case entryRows, entryBlocks:
