@@ -52,7 +52,9 @@ Local development should optimize for fast iteration:
 
 Blocking test and race-test jobs cover root, quickstart and examples on pull
 requests, merge queue, main pushes and manual runs. The race job invokes
-`./taskfile go:race`. GoHawk remains local while its findings are evaluated.
+`./taskfile go:race`. The tests of each package have 20 minutes there, and
+`GO_RACE_TIMEOUT` sets another limit, for example `30m`. GoHawk remains local
+while its findings are evaluated.
 
 GitHub uses three lint modes:
 

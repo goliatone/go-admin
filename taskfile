@@ -34,6 +34,9 @@ GO_QUALITY_BASELINE_SCRIPT="${GO_QUALITY_BASELINE_SCRIPT:-./tools/quality/baseli
 GO_QUALITY_GOCACHE="${GO_QUALITY_GOCACHE:-${GOCACHE:-}}"
 GO_QUALITY_GOTMPDIR="${GO_QUALITY_GOTMPDIR:-${GOTMPDIR:-}}"
 GO_LINT_NEW_FROM_REV="${GO_LINT_NEW_FROM_REV:-origin/main}"
+# Go stops the tests of a package after ten minutes. With the race detector, the
+# largest package can need longer than that on a busy machine.
+GO_RACE_TIMEOUT="${GO_RACE_TIMEOUT:-20m}"
 
 
 #################################################
@@ -458,7 +461,7 @@ function go:race {
     go_bin=$(_go:bin) || return 1
     _go:quality:prepare_env || return 1
     if [ "$#" -eq 0 ]; then
-        _go:run_in_modules "${go_bin}" test -race -count=1 ./...
+        _go:run_in_modules "${go_bin}" test -race -count=1 -timeout="${GO_RACE_TIMEOUT}" ./...
         return $?
     fi
 
@@ -467,7 +470,7 @@ function go:race {
             packages+=("${pkg}")
         fi
     done < <(_go:packages "$@")
-    "${go_bin}" test -race -count=1 "${packages[@]}"
+    "${go_bin}" test -race -count=1 -timeout="${GO_RACE_TIMEOUT}" "${packages[@]}"
 }
 
 function go:cover {
