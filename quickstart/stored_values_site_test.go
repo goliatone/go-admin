@@ -82,7 +82,7 @@ func newSecretSite(t *testing.T, show bool, register ...func(*admin.Admin)) secr
 	for _, panels := range register {
 		panels(adm)
 	}
-	views, err := NewViewEngine(client.Templates(), WithViewTemplateFuncs(DefaultTemplateFuncs(WithTemplateBasePath(cfg.BasePath))))
+	views, err := NewViewEngine(client.Templates(), WithViewReload(false), WithViewTemplateFuncs(DefaultTemplateFuncs(WithTemplateBasePath(cfg.BasePath))))
 	if err != nil {
 		t.Fatalf("create views: %v", err)
 	}

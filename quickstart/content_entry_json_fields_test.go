@@ -523,7 +523,7 @@ func TestContentEntryShowsThePageAgainOnRealRouters(t *testing.T) {
 		t.Fatalf("seed entry: %v", err)
 	}
 	forms.handler.templateExists = nil
-	views, err := NewViewEngine(client.Templates(), WithViewAdmin(forms.handler.admin), WithViewBasePath("/admin"))
+	views, err := NewViewEngine(client.Templates(), WithViewAdmin(forms.handler.admin), WithViewBasePath("/admin"), WithViewReload(false))
 	if err != nil {
 		t.Fatalf("create views: %v", err)
 	}
