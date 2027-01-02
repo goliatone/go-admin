@@ -348,7 +348,9 @@ func TestContentEntryFormsReplaceAndRemoveSecrets(t *testing.T) {
 				if parent, child, ok := strings.Cut(name, "."); ok {
 					object, field = requireTestValue[map[string]any](t, target[parent], parent), child
 				}
-				object[field] = value
+				if object[field] = value; value == nil && place != "" {
+					delete(object, field) // Rows replace the stored ones as a whole.
+				}
 			}
 			if saved := forms.update(t, id, values); !saved.saved {
 				t.Fatalf("%s: expected the entry to be saved, got %q", action, saved.problems(t))
@@ -601,7 +603,8 @@ func TestContentEntryBlocksKeepWhatTheirEditorDoesNotShow(t *testing.T) {
 			},
 			func(stored []any) []any {
 				block := object(stored[0])
-				block["token"], block["title"], block["password"], block["vault"], block["pin"] = "new", "Changed", "", map[string]any{}, nil
+				block["token"], block["title"], block["password"], block["vault"] = "new", "Changed", "", map[string]any{}
+				delete(block, "pin")
 				return stored
 			},
 		},

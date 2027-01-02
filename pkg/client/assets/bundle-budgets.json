@@ -41,6 +41,7 @@
         "formgen/file_uploader": { "rawBytes": 14336, "gzipBytes": 6144 },
         "formgen/permission_matrix": { "rawBytes": 4096, "gzipBytes": 2048 },
         "formgen/preferences": { "rawBytes": 4096, "gzipBytes": 3072 },
+        "formgen/rich_text": { "rawBytes": 8192, "gzipBytes": 4096 },
         "formgen/schema_editor": { "rawBytes": 10240, "gzipBytes": 4096 },
         "login-submit-loading/index": { "rawBytes": 22528, "gzipBytes": 7168 },
         "media/index": { "rawBytes": 35840, "gzipBytes": 11264 },
@@ -80,7 +81,7 @@
         "users/import-adapter": { "rawBytes": 4096, "gzipBytes": 2048 }
       },
       "maxChunk": { "rawBytes": 473088, "gzipBytes": 106496 },
-      "total": { "rawBytes": 3840000, "gzipBytes": 917504 }
+      "total": { "rawBytes": 3840000, "gzipBytes": 921600 }
     },
     "public": {
       "entries": {

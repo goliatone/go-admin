@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	formgenrender "github.com/goliatone/go-formgen/pkg/render"
 	"github.com/goliatone/go-formgen/pkg/submission"
 )
 
@@ -47,6 +48,50 @@ func TestFormTextKeepsItsLines(t *testing.T) {
 					if got := sent.Get(name); got != want {
 						t.Errorf("expected %s to send %q, got %q", name, want, got)
 					}
+				}
+			})
+		}
+	}
+}
+
+// go-formgen draws only an empty box for rich text. The website editor draws the
+// fields of a form without the form itself.
+func TestFormsStartTheEditorOfRichText(t *testing.T) {
+	text := map[string]any{"type": "string"}
+	rich := map[string]any{"type": "string", "x-formgen": map[string]any{"widget": "wysiwyg"}}
+	list := func(items, hints map[string]any) map[string]any {
+		return map[string]any{"type": "array", "items": items, "x-formgen": hints}
+	}
+	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
+	if err != nil {
+		t.Fatalf("validator init failed: %v", err)
+	}
+	for name, test := range map[string]struct {
+		field map[string]any
+		want  int
+	}{
+		"own field": {rich, 1},
+		"object":    {objectForTest(map[string]any{"a": rich, "b": rich}), 1},
+		"rows":      {list(objectForTest(map[string]any{"a": rich}), nil), 1},
+		"blocks": {list(map[string]any{"oneOf": []any{
+			objectForTest(map[string]any{"_type": map[string]any{"const": "card"}, "a": rich}),
+		}}, map[string]any{"widget": "block"}), 1},
+		"library": {list(map[string]any{"type": "object"}, map[string]any{"component.name": "block-library-picker"}), 1},
+		"text":    {text, 0},
+	} {
+		for _, mode := range []formgenrender.RenderMode{formgenrender.RenderModeDocument, formgenrender.RenderModeFields} {
+			t.Run(fmt.Sprintf("%s/%s", name, mode), func(t *testing.T) {
+				schema := objectForTest(map[string]any{"f": test.field})
+				schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+				html, err := validator.RenderForm(t.Context(), schema, SchemaValidationOptions{Slug: "page"}, formgenrender.RenderOptions{RenderMode: mode})
+				if err != nil {
+					t.Fatalf("render form: %v", err)
+				}
+				scripts := slices.DeleteFunc(attributesForTest(t, html, "src"), func(script map[string]string) bool {
+					return script["src"] != "/admin/assets/dist/formgen/rich_text.js" || script["type"] != "module"
+				})
+				if len(scripts) != test.want {
+					t.Errorf("expected the script %d times, got %v", test.want, attributeValuesForTest(t, html, "src"))
 				}
 			})
 		}

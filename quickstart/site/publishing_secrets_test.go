@@ -140,7 +140,8 @@ func expectWebsiteSecrets(t *testing.T, show bool) {
 		"title": "Form", "body": "New", "login": map[string]any{"user": "eve"}, "token": nil,
 	}}
 	saved = send(http.MethodPut, address, form)
-	before["en"]["title"], before["en"]["body"], before["en"]["token"] = "Form", "New", nil
+	before["en"]["title"], before["en"]["body"] = "Form", "New"
+	delete(before["en"], "token")
 	before["en"]["login"] = map[string]any{"user": "eve"}
 	if !show { // The client did not know that there is more.
 		before["en"]["login"] = map[string]any{"user": "eve", "pass": "hidden-value pass en"}

@@ -26,6 +26,7 @@ Use it when adding create/edit forms, dynamic CMS content forms, custom go-formg
 - [Component Registration](#component-registration)
 - [Template Customization](#template-customization)
 - [Media Fields](#media-fields)
+- [Rich Text Fields](#rich-text-fields)
 - [Special Components](#special-components)
 - [Content Type Forms](#content-type-forms)
 - [Roles And Preferences](#roles-and-preferences)
@@ -466,6 +467,34 @@ For value-mode control, use JSON Schema metadata:
 
 Use `valueMode: "id"` for authored content whenever possible. Use URL mode for legacy content or intentionally URL-backed fields.
 
+## Rich Text Fields
+
+Text fields with the widget `wysiwyg`, `rich-text`, or `rich_text` store HTML and open in the rich text editor of go-formgen. The content type builder uses `rich-text` for its field type "Rich Text".
+
+``` json
+{
+  "type": "string",
+  "title": "Body",
+  "x-formgen": {
+    "widget": "wysiwyg"
+  }
+}
+```
+
+- Opening and saving a form does not change the stored HTML.
+- Once somebody changes a text, the editor writes all of it in its own way. For example, `<b>` becomes `<strong>`, and line breaks between two tags go away. Links that were there before keep their `class`, `target`, and `rel`.
+- The editor does not know everything that HTML can have. A text with pictures, tables, or `style` attributes, or a plain text with several lines, opens as HTML in a text area, with a note that says why.
+- A text that somebody has emptied is stored as `""`.
+- The editor does not enforce a `maxLength`.
+- The HTML is stored as it arrives. Sanitize it before you show it to others, because a request can contain any HTML.
+
+The script `assets/dist/formgen/rich_text.js` starts the editor. `FormgenSchemaValidator` adds it to every form with such a field. Forms of other generators show only the label. Add the script to their pages, next to the page script of go-formgen, which has the editor:
+
+``` html
+<script src="{{ adminURL("runtime/formgen-relationships.min.js") }}" defer></script>
+<script type="module" src="{{ adminURL("assets/dist/formgen/rich_text.js") }}"></script>
+```
+
 ## Special Components
 
 Current admin-owned formgen components:
@@ -512,6 +541,7 @@ Request handling:
 - Missing boolean fields are set to `false`. In a stored entry, a boolean without a value stays without one until somebody ticks its box.
 - Nested field paths are written into nested maps.
 - A text field that already stores an object or a list stores submitted JSON as an object or a list again. Any other text stays text.
+- An emptied number, date, or menu has no value afterwards. See [What A Save Leaves Alone](GUIDE_CRUD.md#what-a-save-leaves-alone).
 - Invalid browser form payloads return an `INVALID_FORM` validation error.
 
 Custom widgets must submit values compatible with the schema type. If a widget posts serialized JSON for arrays or objects, normalize it before persistence or inside the repository/service layer.

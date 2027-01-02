@@ -117,13 +117,14 @@ func TestFormsKeepReplaceAndRemoveHiddenValues(t *testing.T) {
 		field                                  map[string]any
 		stored, untouched, typed, new, without any
 	}{
-		"text":          {text, "old", "", "new", "new", ""},
-		"several lines": {map[string]any{"type": "string", "x-formgen": map[string]any{"widget": "textarea"}}, "old\n\nlines", "", "new\r\n\r\nlines", "new\n\nlines", ""},
-		"number":        {map[string]any{"type": "integer"}, 5, "", 7.0, 7.0, nil},
-		"box":           {map[string]any{"type": "boolean"}, true, false, true, true, false},
-		"menu":          {map[string]any{"type": "string", "enum": []any{"low", "high"}}, "high", "", "low", "low", nil},
-		"object":        {map[string]any{"type": "object"}, map[string]any{"key": "old"}, "", map[string]any{}, map[string]any{}, map[string]any{}},
-		"texts":         {map[string]any{"type": "array", "items": text}, []any{"old", "older"}, []any{""}, []any{"new"}, []any{"new"}, []any{}},
+		"text":               {text, "old", "", "new", "new", ""},
+		"several lines":      {map[string]any{"type": "string", "x-formgen": map[string]any{"widget": "textarea"}}, "old\n\nlines", "", "new\r\n\r\nlines", "new\n\nlines", ""},
+		"text with a length": {map[string]any{"type": "string", "minLength": 3}, "old", "", "new", "new", nil},
+		"number":             {map[string]any{"type": "integer"}, 5, "", 7.0, 7.0, nil},
+		"box":                {map[string]any{"type": "boolean"}, true, false, true, true, false},
+		"menu":               {map[string]any{"type": "string", "enum": []any{"low", "high"}}, "high", "", "low", "low", nil},
+		"object":             {map[string]any{"type": "object"}, map[string]any{"key": "old"}, "", map[string]any{}, map[string]any{}, map[string]any{}},
+		"texts":              {map[string]any{"type": "array", "items": text}, []any{"old", "older"}, []any{""}, []any{"new"}, []any{"new"}, []any{}},
 		"rows": {
 			map[string]any{"type": "array", "items": objectForTest(map[string]any{"a": text})},
 			[]any{map[string]any{"a": "old"}}, nil, []any{map[string]any{"a": "new"}}, []any{map[string]any{"a": "new"}}, []any{},
@@ -160,7 +161,11 @@ func TestFormsKeepReplaceAndRemoveHiddenValues(t *testing.T) {
 					if place == "object" {
 						got = extractMap(got["o"])
 					}
-					if want := map[string]any{"f": step.want}; jsonTextForTest(t, got) != jsonTextForTest(t, want) || changed != nil {
+					want := map[string]any{"f": step.want}
+					if place == "object" && step.want == nil {
+						want = map[string]any{} // The CMS refuses null there.
+					}
+					if jsonTextForTest(t, got) != jsonTextForTest(t, want) || changed != nil {
 						t.Errorf("expected %s, got %s and changed rows %q", jsonTextForTest(t, want), jsonTextForTest(t, got), changed)
 					}
 					if after := jsonTextForTest(t, stored); after != before {
@@ -203,7 +208,7 @@ func TestFormsStoreAgainWhatTheyHaveShown(t *testing.T) {
 		"date without a time":       {format("date"), "2026-12-31", "2027-01-02", "2027-01-02"},
 		"no date at all":            {format("date"), "soon", "", "soon"},
 		"new date for it":           {format("date"), "soon", "2027-01-02", "2027-01-02"},
-		"removed date":              {format("date"), "2026-12-31", "", ""},
+		"removed date":              {format("date"), "2026-12-31", "", nil},
 		"no value":                  {text, nil, "", nil},
 		"order of choices": {
 			map[string]any{"type": "array", "enum": []any{1, 2, 3}, "items": map[string]any{"type": "integer"}, "x-formgen": map[string]any{"widget": "chips"}},
@@ -499,7 +504,8 @@ func TestFormsReadTheNumbersOfTheirBlocks(t *testing.T) {
 			map[string]any{"points": []any{"1", "", 2.5, "3"}, "layout": map[string]any{"width": "9"}, "rows": []any{map[string]any{"count": "7"}, map[string]any{"count": ""}}},
 			map[string]any{"points": []any{1.0, 2.5, 3.0}, "layout": map[string]any{"width": 9.0}, "rows": []any{map[string]any{"count": 7.0}, map[string]any{}}},
 		},
-		"no numbers": {map[string]any{"columns": "9007199254740993", "price": "about 5", "zip": "0123"}, map[string]any{"columns": "9007199254740993", "price": "about 5", "zip": "0123"}},
+		"removed secret": {map[string]any{entryHiddenKey: map[string]any{"removed": []any{"pin"}}}, map[string]any{"pin": nil}},
+		"no numbers":     {map[string]any{"columns": "9007199254740993", "price": "about 5", "zip": "0123"}, map[string]any{"columns": "9007199254740993", "price": "about 5", "zip": "0123"}},
 	} {
 		for _, field := range []string{"blocks", "library"} {
 			t.Run(name+" "+field, func(t *testing.T) {
@@ -508,7 +514,11 @@ func TestFormsReadTheNumbersOfTheirBlocks(t *testing.T) {
 				if err := json.Unmarshal([]byte(submittedByForm(t, form.open(t, entry, nil)).Get(field)), &blocks); err != nil {
 					t.Fatalf("read blocks: %v", err)
 				}
-				maps.Copy(mustAs[map[string]any](blocks[0]), test.sent)
+				block := mustAs[map[string]any](blocks[0])
+				note := mustAs[map[string]any](block[entryHiddenKey])
+				maps.Copy(note, extractMap(test.sent[entryHiddenKey]))
+				maps.Copy(block, test.sent)
+				block[entryHiddenKey] = note
 				want := maps.Clone(stored)
 				maps.Copy(want, test.want)
 				maps.DeleteFunc(want, func(_ string, value any) bool { return value == nil })
@@ -596,6 +606,125 @@ func TestFormsKeepHiddenListsOfObjects(t *testing.T) {
 		if saved, _ := form.save(t, stored, sent); len(formgenRows(saved["value"])) > 0 {
 			t.Errorf("%s: expected no value after removing it, got %s", name, jsonTextForTest(t, saved["value"]))
 		}
+	}
+}
+
+// The CMS refuses an empty text for a number, a date, a menu or a text with a rule,
+// and so the whole entry. In objects and rows, it refuses null as well.
+func TestTheCMSTakesEmptiedFields(t *testing.T) {
+	module, err := cms.New(cms.DefaultConfig())
+	if err != nil {
+		t.Fatalf("new cms module: %v", err)
+	}
+	container, ctx := NewGoCMSContainerAdapter(module), t.Context()
+	text, whole := map[string]any{"type": "string"}, map[string]any{"type": "integer"}
+	format := func(name string) map[string]any { return map[string]any{"type": "string", "format": name} }
+	properties, filled, left := map[string]any{}, map[string]any{}, map[string]any{}
+	for name, field := range map[string]struct {
+		schema map[string]any
+		value  any
+		left   any // What the emptied field stores, if anything.
+	}{
+		"text":         {text, "a", ""},
+		"date":         {format("date"), "2026-12-31", nil},
+		"time":         {format("date-time"), "2026-12-31T10:00:00Z", nil},
+		"address":      {format("uri"), "https://example.org", nil},
+		"path":         {format("uri-reference"), "/a", ""},
+		"other_format": {format("color"), "red", ""},
+		"author":       {map[string]any{"type": "string", "x-relationships": map[string]any{"type": "belongsTo", "target": "authors"}}, "a", nil},
+		"length":       {map[string]any{"type": "string", "minLength": 3}, "abcd", nil},
+		"no_length":    {map[string]any{"type": "string", "minLength": 0}, "abcd", ""},
+		"pattern":      {map[string]any{"type": "string", "pattern": "^a"}, "abc", nil},
+		"free_pattern": {map[string]any{"type": "string", "pattern": "^a*$"}, "aaa", ""},
+		"number":       {map[string]any{"type": "number"}, 1.5, nil},
+		"whole":        {whole, 2, nil},
+		"menu":         {map[string]any{"type": "string", "enum": []any{"red", "green"}}, "red", nil},
+		"free_menu":    {map[string]any{"type": "string", "enum": []any{"", "red"}}, "red", ""},
+		"number_menu":  {map[string]any{"type": "integer", "enum": []any{1, 2}}, 2, nil},
+		"json":         {map[string]any{"type": "object"}, map[string]any{"a": 1}, map[string]any{}},
+		"numbers":      {map[string]any{"type": "array", "items": whole}, []any{1}, []any{}},
+		"secret":       {secretFieldForTest(whole), 1234, nil},
+	} {
+		properties[name], filled[name] = field.schema, field.value
+		if field.left != nil {
+			left[name] = field.left
+		}
+	}
+	everywhere := func(fields map[string]any, more map[string]any) map[string]any {
+		block := maps.Clone(fields)
+		block["_type"] = "card"
+		out := map[string]any{"part": maps.Clone(fields), "rows": []any{maps.Clone(fields)}, "blocks": []any{block}}
+		maps.Copy(out, fields)
+		maps.Copy(out, more)
+		return out
+	}
+	if _, err = container.ContentService().CreateBlockDefinition(ctx, CMSBlockDefinition{ID: "card", Name: "Card", Slug: "card", Type: "card", Status: "active", Schema: objectForTest(properties)}); err != nil {
+		t.Fatalf("create block: %v", err)
+	}
+	card := maps.Clone(properties)
+	card["_type"] = map[string]any{"const": "card"}
+	form := newEntryFormForTest(false, everywhere(properties, map[string]any{
+		"title": text, "part": objectForTest(properties), "rows": map[string]any{"type": "array", "items": objectForTest(properties)},
+		"blocks": map[string]any{"type": "array", "items": map[string]any{"oneOf": []any{objectForTest(card)}}, "x-formgen": map[string]any{"widget": "block"}},
+	}))
+	kind, err := container.ContentTypeService().CreateContentType(ctx, CMSContentType{Name: "Page", Slug: "page", Status: "active", Schema: form.schema})
+	if err != nil {
+		t.Fatalf("create content type: %v", err)
+	}
+	pages := NewCMSContentTypeEntryRepository(container.ContentService(), *kind)
+	stored, err := pages.Create(ctx, everywhere(filled, map[string]any{"title": "Stored", "slug": "stored", "locale": "en", "status": "draft"}))
+	if err != nil {
+		t.Fatalf("create page: %v", err)
+	}
+	save := func(entry map[string]any) map[string]any {
+		sent, block := sentForTest(t, form.open(t, entry, nil)), map[string]any{"_type": "card", entryHiddenKey: map[string]any{}}
+		if entry == nil {
+			sent["rows"] = []any{map[string]any{}}
+		} else if err := json.Unmarshal([]byte(toString(sent["blocks"])), &[]any{&block}); err != nil {
+			t.Fatalf("read blocks: %v", err)
+		}
+		sent["blocks"] = []any{block}
+		for _, fields := range []any{sent, sent["part"], mustAs[[]any](sent["rows"])[0], block} {
+			fields := mustAs[map[string]any](fields)
+			for name := range properties {
+				fields[name] = ""
+			}
+			fields["numbers"], fields["secret"+entryValueRemoved] = []any{""}, "true"
+		}
+		delete(block, "secret"+entryValueRemoved)
+		mustAs[map[string]any](block[entryHiddenKey])["removed"] = []any{"secret"}
+		record, changed := form.save(t, entry, sent)
+		if len(changed) > 0 {
+			t.Errorf("expected every row to find its stored one, got %v", changed)
+		}
+		return record
+	}
+	for name, try := range map[string]func() (map[string]any, error){
+		"new entry": func() (map[string]any, error) {
+			record := save(nil)
+			maps.Copy(record, map[string]any{"title": "New", "slug": "new", "locale": "en", "status": "draft"})
+			return pages.Create(ctx, record)
+		},
+		"stored entry": func() (map[string]any, error) { return pages.Update(ctx, toString(stored["id"]), save(stored)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			saved, err := try()
+			if err != nil {
+				t.Fatalf("save page: %v", err)
+			}
+			page, err := pages.Get(ctx, toString(saved["id"]))
+			if err != nil {
+				t.Fatalf("get page: %v", err)
+			}
+			row, block := formgenRows(page["rows"])[0], formgenRows(page["blocks"])[0]
+			for place, fields := range map[string]any{"entry": page, "object": page["part"], "row": row, "block": block} {
+				got := maps.Clone(mustAs[map[string]any](fields))
+				maps.DeleteFunc(got, func(name string, _ any) bool { return properties[name] == nil })
+				if jsonTextForTest(t, got) != jsonTextForTest(t, left) {
+					t.Errorf("expected %s in the %s, got %s", jsonTextForTest(t, left), place, jsonTextForTest(t, got))
+				}
+			}
+		})
 	}
 }
 

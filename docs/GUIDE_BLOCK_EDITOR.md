@@ -622,8 +622,9 @@ an `id`.
 
 A number that somebody types is text in this JSON, for example `"columns": "3"`.
 Content forms store it as a number if the block definition says `number` or
-`integer`, and leave out an emptied one. They keep text that is no number. A handler
-of your own has to do the same.
+`integer`, and leave out an emptied one. They keep text that is no number. Other
+fields that cannot hold an empty text, such as dates, are left out as well when they
+are emptied. A handler of your own has to do the same.
 
 A block whose type has no template shows a note instead of fields and is saved as
 it is. In any other block, a key that the template does not have stays as it is

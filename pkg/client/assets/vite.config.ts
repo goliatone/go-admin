@@ -28,6 +28,7 @@ export default defineConfig({
         'formgen/block_library_picker': resolve(import.meta.dirname, 'src/formgen/block_library_picker.ts'),
         'formgen/preferences': resolve(import.meta.dirname, 'src/formgen/preferences.ts'),
         'formgen/permission_matrix': resolve(import.meta.dirname, 'src/formgen/permission_matrix.ts'),
+        'formgen/rich_text': resolve(import.meta.dirname, 'src/formgen/rich_text.ts'),
         'formgen/schema_editor': resolve(import.meta.dirname, 'src/formgen/schema_editor.ts'),
         'login-submit-loading/index': resolve(import.meta.dirname, 'src/login-submit-loading/index.ts'),
         'components/import-modal': resolve(import.meta.dirname, 'src/components/import-modal.ts'),

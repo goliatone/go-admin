@@ -634,7 +634,7 @@ func TestBlockLibraryRenderFunc_DrawsNoFormOfItsOwn(t *testing.T) {
 }
 
 // A switch that is off, a list without entries and the address of an upload are
-// valid, and nobody can see the control for rich text.
+// valid.
 func TestBlockLibraryRenderFunc_LetsBrowsersAcceptValidValues(t *testing.T) {
 	validator, err := NewFormgenSchemaValidatorWithAPIBase("/admin", "/admin/api")
 	if err != nil {
@@ -658,7 +658,7 @@ func TestBlockLibraryRenderFunc_LetsBrowsersAcceptValidValues(t *testing.T) {
 		t.Fatalf("render failed: %v", err)
 	}
 	for _, place := range []string{"", "rows[0]."} {
-		for name, want := range map[string]bool{"headline": true, "visible": false, "link": true, "tags": false, "story": false} {
+		for name, want := range map[string]bool{"headline": true, "visible": false, "link": true, "tags": false, "story": true} {
 			control := attributesWithForTest(t, html, "name", place+name)
 			_, required := control["required"]
 			if control["id"] == "" || required != want || control["type"] == "url" {

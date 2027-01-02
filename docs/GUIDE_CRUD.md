@@ -1001,6 +1001,12 @@ A save on a canonical edit page changes only what somebody has changed there:
 - A field without a value stays without one until somebody fills it in. Required
   fields, fields with a `default`, and the fields of a new entry or a new row
   store an empty value, such as `""`, `{}`, or `false`.
+- An emptied text stores `""` if its schema allows an empty text. A text with a
+  `minLength`, a `pattern`, or a format such as `date`, `uri`, or `uuid` has no
+  value then, and neither has an emptied number, menu, or relation. The repository
+  receives `null` for such a field of a stored entry. In a new entry, and inside
+  objects, rows, and blocks, the key is missing. An emptied JSON field stores `{}`,
+  and an emptied list stores `[]`.
 - Text keeps its blank lines, its spaces, and its kind of line breaks.
 - Dates and times show their own clock time, and keep their time zone and their
   seconds.

@@ -1237,7 +1237,7 @@ func NewFormgenSchemaValidatorWithAPIBase(basePath, apiBase string) (*FormgenSch
 	componentRegistry.MustRegister("block", BlockEditorDescriptor(basePath))
 	componentRegistry.MustRegister("block-library-picker", BlockLibraryPickerDescriptorWithAPIBase(basePath, apiBase))
 	componentRegistry.MustRegister("permission-matrix", PermissionMatrixDescriptor(basePath))
-	prepareFormgenControls(componentRegistry)
+	prepareFormgenControls(componentRegistry, basePath)
 
 	registry := formgenrender.NewRegistry()
 	renderer, err := formgenvanilla.New(

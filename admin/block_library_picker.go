@@ -268,15 +268,14 @@ func (v *FormgenSchemaValidator) renderBlockTemplate(ctx context.Context, schema
 // acceptBlockValues keeps browsers from refusing what a block definition allows: a
 // required switch that is off, a required list without entries, and an address
 // without its host. They also must not ask for what nobody can fill in, because the
-// library does not start the editor for rich text or menus that load their entries.
+// library does not start menus that load their entries.
 func acceptBlockValues(fields []model.Field) {
 	for i := range fields {
 		field := &fields[i]
-		switch control := formgenControl(*field); {
+		switch {
 		case field.Sensitive:
 			// A secret that is required cannot be removed.
-		case field.Type == model.FieldTypeBoolean, field.Type == model.FieldTypeArray, field.Relationship != nil,
-			control == components.NameWysiwyg, control == "rich-text", control == "rich_text":
+		case field.Type == model.FieldTypeBoolean, field.Type == model.FieldTypeArray, field.Relationship != nil:
 			field.Required = false
 		}
 		if field.UIHints["inputType"] == "url" {
@@ -558,6 +557,8 @@ func BlockLibraryPickerDescriptorWithAPIBase(basePath, apiBase string) component
 		Renderer: blockLibraryPickerRendererWithBasePath(basePath, apiBase),
 		Scripts: []components.Script{
 			{Src: blockLibraryPickerScript(basePath), Defer: true, Module: true},
+			// The fields of its blocks come later, without the scripts that they need.
+			richTextScript(basePath),
 		},
 	}
 }

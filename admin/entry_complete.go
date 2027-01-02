@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/goliatone/go-admin/internal/primitives"
 	formgenmodel "github.com/goliatone/go-formgen/pkg/model"
 	"github.com/goliatone/go-formgen/pkg/renderers/vanilla/components"
+	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
 // What a form adds to the name of a field to say more about it.
@@ -68,6 +70,9 @@ func (c entryCompleter) field(out map[string]any, field formgenmodel.Field, stor
 		remove := takeFormFlag(out, field.Name+entryValueRemoved)
 		if !isEmptyValue(old) {
 			c.hidden(out, field, old, inside || hidden, remove)
+			if inside && out[field.Name] == nil {
+				delete(out, field.Name) // See removeValue.
+			}
 			return
 		}
 	}
@@ -174,7 +179,17 @@ func isNewValue(field formgenmodel.Field, value any) bool {
 	}
 }
 
-// removedValue returns what an emptied field stores.
+// removeValue takes the value of a field away. A stored entry keeps what was not
+// sent, so there null has to remove it. Objects and rows take the place of the
+// stored ones, and null would not follow their schema.
+func removeValue(out map[string]any, field formgenmodel.Field, replaces bool) {
+	if out[field.Name] = removedValue(field); out[field.Name] == nil && replaces {
+		delete(out, field.Name)
+	}
+}
+
+// removedValue returns what an emptied field stores. Only a text can be empty and
+// still follow the schema. A number, a date or a menu has no value then.
 func removedValue(field formgenmodel.Field) any {
 	switch {
 	case field.Type == formgenmodel.FieldTypeObject:
@@ -183,11 +198,41 @@ func removedValue(field formgenmodel.Field) any {
 		return []any{}
 	case field.Type == formgenmodel.FieldTypeBoolean:
 		return false
-	case field.Type == formgenmodel.FieldTypeString && len(field.Enum) == 0 && len(field.Options) == 0:
+	case field.Type == formgenmodel.FieldTypeString && allowsEmptyText(field):
 		return ""
 	default:
 		return nil
 	}
+}
+
+func allowsEmptyText(field formgenmodel.Field) bool {
+	if len(field.Enum) > 0 || len(field.Options) > 0 {
+		return slices.Contains(field.Enum, any("")) ||
+			slices.ContainsFunc(field.Options, func(option formgenmodel.Option) bool { return option.Value == "" })
+	}
+	if fits, known := jsonschema.Formats[field.Format]; known && !fits("") || field.Relationship != nil {
+		return false
+	}
+	return !slices.ContainsFunc(field.Validations, func(rule formgenmodel.ValidationRule) bool {
+		switch rule.Kind {
+		case formgenmodel.ValidationRuleMinLength:
+			return rule.Params["value"] != "0"
+		case formgenmodel.ValidationRulePattern:
+			fits, err := regexp.MatchString(rule.Params["pattern"], "")
+			return err != nil || !fits
+		default:
+			return false
+		}
+	})
+}
+
+// isEmptied reports whether a page has sent the empty text of a control.
+func (c entryCompleter) isEmptied(field formgenmodel.Field, value any) bool {
+	text, ok := value.(string)
+	if field.Type != formgenmodel.FieldTypeString {
+		text = strings.TrimSpace(text)
+	}
+	return ok && text == "" && c.view != entryAPI
 }
 
 // value completes a value that a page has sent.
@@ -343,7 +388,7 @@ func (c entryCompleter) jsonObject(object formgenmodel.Field, sent, stored map[s
 				continue
 			}
 		} else {
-			c.takeFormFlags(out, field, old)
+			c.takeFormFlags(out, field, old, len(place.path) > 0)
 		}
 		value, ok := out[field.Name]
 		switch {
@@ -372,7 +417,7 @@ func (c entryCompleter) hiddenInBlock(out map[string]any, field formgenmodel.Fie
 	}
 	out[field.Name] = old
 	if remove && !lockedField(field) && !field.Required {
-		out[field.Name] = removedValue(field)
+		removeValue(out, field, true)
 	}
 	return true
 }
@@ -436,7 +481,7 @@ func (c entryCompleter) otherJSONKeys(out map[string]any, object formgenmodel.Fi
 // takeFormFlags reads what a form adds to a field whose stored value it did not
 // show. Scripts may send a form as JSON, for example to save it now and then. Its
 // empty control must not remove the value either.
-func (c entryCompleter) takeFormFlags(out map[string]any, field formgenmodel.Field, old any) {
+func (c entryCompleter) takeFormFlags(out map[string]any, field formgenmodel.Field, old any, inside bool) {
 	if !takeFormFlag(out, field.Name+entryValueHidden) {
 		return
 	}
@@ -445,7 +490,7 @@ func (c entryCompleter) takeFormFlags(out map[string]any, field formgenmodel.Fie
 	switch {
 	case sent && isNewValue(field, value):
 	case remove && !field.Required && !lockedField(field):
-		out[field.Name] = removedValue(field)
+		removeValue(out, field, inside)
 	case old != nil:
 		out[field.Name] = old
 	default:
@@ -453,14 +498,18 @@ func (c entryCompleter) takeFormFlags(out map[string]any, field formgenmodel.Fie
 	}
 }
 
-// finish takes out what only a page needs: marks, notes on hidden values, and the
-// gaps that removed rows leave in a form.
+// finish takes out what only a page needs: marks, notes on hidden values, the gaps
+// that removed rows leave in a form, and the empty texts of emptied controls.
 func (c entryCompleter) finish(object formgenmodel.Field, record map[string]any) map[string]any {
-	out := maps.Clone(record)
+	out, replaces := maps.Clone(record), c.isNew
+	c.isNew = true // Objects and rows always replace the stored ones.
 	delete(out, entryHiddenKey)
 	for _, field := range c.nested(object) {
 		if out[field.Name+entryValueRemoved] == true { // Whatever a form sends is a text.
 			delete(out, field.Name+entryValueRemoved)
+		}
+		if c.isEmptied(field, out[field.Name]) {
+			removeValue(out, field, replaces)
 		}
 		switch c.kind(field) {
 		case entryObject:
@@ -484,6 +533,11 @@ func (c entryCompleter) finishRows(list formgenmodel.Field, rows []any) []any {
 	for _, entry := range rows {
 		if entry == nil && c.view == entryForm {
 			continue
+		}
+		if list.Items != nil && c.isEmptied(*list.Items, entry) {
+			if entry = removedValue(*list.Items); entry == nil {
+				continue
+			}
 		}
 		row, ok := entry.(map[string]any)
 		if item, known := c.item(list, entry); ok && known {

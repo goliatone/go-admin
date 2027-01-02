@@ -193,6 +193,7 @@ const EXPECTED_ENTRY_POINTS = [
   'formgen/file_uploader.js',
   'formgen/block_editor.js',
   'formgen/preferences.js',
+  'formgen/rich_text.js',
   'debug/index.js',
   'translation-exchange/index.js',
   'translation-operations/index.js',

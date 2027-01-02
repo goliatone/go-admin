@@ -246,8 +246,8 @@ func TestContentEntrySavesEverythingElse(t *testing.T) {
 	}{
 		"object":               {"settings", `{"theme":"dark"}`, map[string]any{"theme": "dark"}},
 		"list in an object":    {"settings", `[1, 2]`, []any{1.0, 2.0}},
-		"emptied object":       {"settings", "", ""},
-		"blank object":         {"settings", " \r\n ", " \r\n "},
+		"emptied object":       {"settings", "", map[string]any{}},
+		"blank object":         {"settings", " \r\n ", map[string]any{}},
 		"null":                 {"settings", "null", nil},
 		"list":                 {"tags", `["news"]`, []any{"news"}},
 		"emptied list":         {"tags", "", []any{}},

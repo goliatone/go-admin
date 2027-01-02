@@ -406,6 +406,30 @@ func TestWebsiteCommitOutcome(t *testing.T) {
 	}
 }
 
+// The schema allows no empty text and no null for a number, nor for a summary that
+// has a length.
+func TestWebsiteEmptiedFields(t *testing.T) {
+	f := newPublicationFixture(t)
+	f.ac.Locale = "en"
+	text := map[string]any{"type": "string"}
+	schema := map[string]any{"type": "object", "properties": map[string]any{"title": text, "note": text, "count": map[string]any{"type": "integer"}, "summary": map[string]any{"type": "string", "minLength": 3}}}
+	_, e := f.db.NewUpdate().Model(&content.ContentType{ID: f.cfg.Publication.Scope.ContentTypes[0], Schema: schema}).Column("schema").WherePK().Exec(f.ac.Context)
+	webcheck(t, e)
+	row, e := f.panel.Create(f.ac, map[string]any{"slug": "entry", "editor_fields": map[string]any{"title": "Entry", "note": "A", "count": 3, "summary": "Short"}})
+	webcheck(t, e)
+	if row["summary"] != "Short" {
+		t.Fatal(row)
+	}
+	row, e = f.panel.Update(f.ac, websiteField[string](t, row, "id"), map[string]any{"expected": row["expected"], "revision": row["revision"], "editor_fields": map[string]any{"title": "Entry", "count": nil, "summary": nil}})
+	webcheck(t, e)
+	fields := websiteField[map[string]any](t, row, "content")
+	_, hasCount := fields["count"]
+	_, hasSummary := fields["summary"]
+	if hasCount || hasSummary || row["summary"] != nil || fields["note"] != "A" {
+		t.Fatal(fields, row["summary"])
+	}
+}
+
 func TestWebsiteDraftMedia(t *testing.T) {
 	f := newPublicationFixture(t)
 	ctx := f.ac.Context

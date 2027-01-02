@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -12,9 +13,10 @@ import (
 	"github.com/goliatone/go-formgen/pkg/submission"
 )
 
-// prepareFormgenControls makes the controls for text keep its lines, and every
-// control say when it does not show the stored value.
-func prepareFormgenControls(registry *components.Registry) {
+// prepareFormgenControls makes the controls for text keep its lines, starts the
+// editor of rich text, and makes every control say when it does not show the stored
+// value.
+func prepareFormgenControls(registry *components.Registry, basePath string) {
 	for _, name := range registry.Names() {
 		descriptor, ok := registry.Descriptor(name)
 		if !ok {
@@ -23,14 +25,23 @@ func prepareFormgenControls(registry *components.Registry) {
 		switch name {
 		case components.NameInput:
 			descriptor.Renderer = keepTextLines(acceptFractions(refuseSavedInput(descriptor.Renderer)))
-		case components.NameTextarea, components.NameWysiwyg:
+		case components.NameTextarea:
 			descriptor.Renderer = keepTextLines(descriptor.Renderer)
+		case components.NameWysiwyg:
+			descriptor.Renderer = keepTextLines(descriptor.Renderer)
+			descriptor.Scripts = append(descriptor.Scripts, richTextScript(basePath))
 		case components.NameObject, components.NameArray:
 			descriptor.Renderer = markSecretParts(descriptor.Renderer)
 		}
 		descriptor.Renderer = hideStoredValue(descriptor.Renderer, registry)
 		registry.MustRegister(name, descriptor)
 	}
+}
+
+// richTextScript starts the editor of rich text. go-formgen draws only an empty box
+// for it, next to a hidden text area.
+func richTextScript(basePath string) components.Script {
+	return components.Script{Src: path.Join(path.Dir(blockEditorScript(basePath)), "rich_text.js"), Defer: true, Module: true}
 }
 
 // markPasswords makes every field a secret that asks for an input for passwords.

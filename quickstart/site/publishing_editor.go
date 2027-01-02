@@ -372,8 +372,14 @@ func editorSnapshot(ac admin.AdminContext, body map[string]any, prior content.Co
 		return prior, ErrWebsiteInvalid
 	}
 	t.Title = title
-	if summary, ok := fields["summary"].(string); ok {
+	// A form sends null for a field that somebody has emptied.
+	switch summary, sent := fields["summary"]; summary := summary.(type) {
+	case string:
 		t.Summary = &summary
+	case nil:
+		if sent {
+			t.Summary = nil
+		}
 	}
 	for name, v := range fields {
 		switch name {
@@ -386,7 +392,9 @@ func editorSnapshot(ac admin.AdminContext, body map[string]any, prior content.Co
 		case "locale", "status", "id":
 			continue
 		default:
-			t.Content[name] = v
+			if t.Content[name] = v; v == nil {
+				delete(t.Content, name)
+			}
 		}
 	}
 	return readSnapshot(map[string]any{"snapshot": prior}, prior.Translations)
