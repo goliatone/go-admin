@@ -1,6 +1,124 @@
 # Changelog
 
+# [0.151.0](https://github.com/goliatone/go-admin/compare/v0.150.0...v0.151.0) - (2027-01-02)
+
+
+## Migration Notes
+
+### Access To CMS Content
+
+Hosts with the CMS feature should read this before they upgrade.
+
+**Set `Config.PreviewSecret`.** It has no default any more, because the old one was part of the published source and anybody could sign a preview link with it. Use a long random text, for example the output of `openssl rand -hex 32`, and give every instance of a host the same one.
+
+- Without a secret, the host signs its links with a random one. They end with every restart, and other instances refuse them. The host logs a warning at start, and the doctor check `admin.cms.wiring` reports `cms.preview_secret.missing`.
+- `admin-preview-secret-change-me` counts as no secret, also if a host has set it itself.
+- Links that were signed with the old default stop working. Ask for new ones in the admin.
+
+**Page tree and blocks.** `GET /admin/api/content-tree` and `GET /admin/api/content/:id/blocks` used to answer everybody. They now need a sign-in and the `View` permission of the panel that manages the content type. Without such a panel, the panel `content` decides, and without either the answer is 404. Panels with an editorial binding refuse both. Scripts that read these addresses have to sign in.
+
+**Preview links.** `GET /admin/api/panels/:panel/:id/preview` only signs links for people with the panel's `View` permission, and only for entries that exist in that panel. Panels with an editorial binding issue no links.
+
+**Saving.** `PUT /admin/api/panels/:panel/:id` answers 404 for an entry of another content type. Before, it changed the entry. With go-cms, panels also answer 404 instead of 500 for an entry that does not exist.
+
+### Sensitive Values In The Admin
+
+Forms, detail pages and the JSON routes of panels no longer contain the stored values of sensitive fields, such as passwords and tokens. They say that a value is stored, and a save keeps it unless somebody enters a new one.
+
+- Set `Config.ShowSensitiveValues` to show the values as before.
+- Scripts that read them from the JSON routes of panels need this setting. Scripts that write can leave the values out. The key `_hidden` in an answer is reserved and never stored.
+
+### Sensitive Values In Public Answers
+
+Values of fields that a content type, a block definition or a panel marks as sensitive are no longer part of answers that people can read without signing in:
+
+- the public content API and its preview links,
+- the JSON that websites return for `?format=json` or `Accept: application/json`,
+- the GraphQL delivery services.
+
+Filters and search of the public API do not find these values either. Templates of websites still get them and decide what they show.
+
+- Update go-admin and quickstart together. An older quickstart still delivers the values in the JSON of websites.
+- A frontend that reads such a value from a public answer needs a route of the host for it, or a field that is not sensitive.
+- If the CMS does not know the content type of an entry, a public answer leaves out every key that nothing describes, except the path. Register the content type to deliver them.
+- Where reading the public API needs a sign-in, `Config.ShowSensitiveValues` shows the values there as well. It never changes the JSON of websites and the GraphQL delivery services.
+- The blocks address of the admin hides the values too, and names them in `_hidden`. `Config.ShowSensitiveValues` shows them there.
+
+`docs/GUIDE_CRUD.md` describes which fields are sensitive.
+
+### Rich Text And Emptied Fields In Content Forms
+
+**Rich text.** Text fields with the widget `wysiwyg`, `rich-text` or `rich_text` open in the editor of go-formgen, in entries, objects, rows and blocks. Until now, forms showed only their label. A stored text that the editor would shorten, for example one with pictures or tables, opens as HTML.
+
+- Remove scripts of your own that start the editor in these forms. They would open such a text in the editor all the same, and the first change would drop what the editor does not know.
+- In blocks of the library, browsers now ask for a required rich text that is empty, as for any other required text.
+- Forms of a host's own generator need the script `assets/dist/formgen/rich_text.js`. See `docs/GUIDE_FORMGEN.md`.
+
+**Emptied fields.** A number, date, menu or relation has no value once somebody has emptied it. Until now it was sent as `""`, and go-cms refused the whole entry.
+
+- Repositories and editorial bindings receive `null` for such a field of a stored entry. In a new entry, and inside objects, rows and blocks, the key is missing.
+- An emptied JSON field stores `{}`. A sensitive number or menu that somebody removes inside an object, a row or a block is gone instead of `null`.
+
+### JSON Editor
+
+go-admin now builds on go-formgen v0.35.2. Its JSON editor keeps broken JSON, says what is probably wrong and does not send the form. Until now it sent the text without a word, and the next change in the editor replaced it with `{}`.
+
+- Tests that compare the page source of a form find `&#10;` in place of the line breaks in text areas.
+
+## <!-- 30 -->📝 Other
+
+- Read the templates only once in two new page tests
+
+The tests for stored secrets and for broken JSON draw many whole pages, and
+each of them read all templates again. With the race detector, that took
+minutes. ([d81020d](https://github.com/goliatone/go-admin/commit/d81020d6cbeeb2c99b15c42569bc1684f88f1b37))  - (goliatone)
+- Give the race tests of a package twenty minutes
+
+Go stops the tests of a package after ten minutes. With the race detector,
+quickstart needs about eight on GitHub and more than ten on a busy computer.
+GO_RACE_TIMEOUT sets another limit. ([eba1331](https://github.com/goliatone/go-admin/commit/eba13311894f9b88a9d95911e15841c3fa97af3d))  - (goliatone)
+- Split five functions that had too many branches for the linter
+
+The linter for the whole repository, which runs on every push to main,
+refuses functions with more than 15 branches. Move a part of each into a
+function of its own: for lists without rows, for the definitions of an entry
+with secrets, for values that do not fit their field, for the entry of a
+preview link, and for the form of an editorial panel. Nothing changes in what
+they do. ([74a8445](https://github.com/goliatone/go-admin/commit/74a84457bdcf65947347d976a36f19437ff9a472))  - (goliatone)
+- Use go-formgen v0.35.2 so the JSON editor refuses broken JSON
+
+The JSON editor of v0.35.1 sent broken JSON without a word and replaced it with {} at the next change. Now it keeps the text, names the mistake and does not send the form. Text areas keep their lines, and menus find stored numbers.
+The quickstart README named an exception for v0.35.1, which the modules no longer allow. ([c700540](https://github.com/goliatone/go-admin/commit/c7005403434b4ee9338eb468f55221a3bc54fa20))  - (goliatone)
+- Open rich text in its editor and let emptied fields be saved
+
+Rich text fields showed only their label. They open in the editor now, also in rows and blocks, and as HTML if the editor would lose parts of the text. An emptied number, date, menu or relation has no value instead of an empty text, which go-cms refuses, and repositories get null for it. ([6e778eb](https://github.com/goliatone/go-admin/commit/6e778ebcef5503fe2bcaf400e4755184f203ab34))  - (goliatone)
+- Leave sensitive values out of public answers and the JSON of websites
+
+The public content API, preview links, the GraphQL delivery services and ?format=json no longer contain values of sensitive fields, whatever Config.ShowSensitiveValues says, and filters do not find them. Templates of websites get the whole entry as before. ([5b06bd0](https://github.com/goliatone/go-admin/commit/5b06bd0857ac9de97696c6229993287e06345818))  - (goliatone)
+- Repair Enter, dragging and typed numbers in the block editor
+
+Enter in a field of a library block saves the entry instead of losing what was typed, blocks can be moved with the mouse by their header, and typed numbers are stored as numbers. Browsers now ask for required fields in library blocks, too. ([1cefbf6](https://github.com/goliatone/go-admin/commit/1cefbf6bf7efcb46d99efdae69b34297b8ede12d))  - (goliatone)
+- Hide stored sensitive values by default and keep what a form does not show
+
+Forms, detail pages and the JSON routes of panels no longer contain stored passwords, tokens and other sensitive values. Set Config.ShowSensitiveValues to show them as before. A save keeps hidden values, keys that no definition lists, line breaks, time zones and stored choices, also in rows and blocks. ([3d6a940](https://github.com/goliatone/go-admin/commit/3d6a9407742bdd95188cb7220fec8dd05dd171e0))  - (goliatone)
+- Require sign-in and rights before CMS content is shown or saved
+
+The page tree and the blocks of an entry need a sign-in and the View permission of the panel. Preview links need the same and an existing entry, and Config.PreviewSecret has no default any more, so set it in every host with the CMS feature. A save refuses an entry of another content type, and unknown entries are 404 with go-cms. ([340fd3f](https://github.com/goliatone/go-admin/commit/340fd3f496ec40bad0222028924a90d94597ffca))  - (goliatone)
+- Refuse broken JSON in content forms instead of storing it as text
+
+Answer with the form, the typed text and the name of the field. Leave broken text that is already stored alone, and check role metadata and preferences too. ([bf7b7f3](https://github.com/goliatone/go-admin/commit/bf7b7f3f4ce8a06fad25891c3a58e64d0581f49e))  - (goliatone)
+- Keep the content of blocks when a content form is saved
+
+Open lists with items.oneOf in the block editor, keep blocks that have no definition, and edit the lists inside a block as rows. A save dropped their content before. ([4e3630f](https://github.com/goliatone/go-admin/commit/4e3630f1a9fa923b6f11f1f641f2885f25ab6382))  - (goliatone)
+
 # [0.150.0](https://github.com/goliatone/go-admin/compare/v0.149.3...v0.150.0) - (2027-01-01)
+
+
+New minor release: v0.150.0
+
+## <!-- 13 -->📦 Bumps
+
+- Bump version: v0.150.0 ([0bfd7d4](https://github.com/goliatone/go-admin/commit/0bfd7d48125cae0d45a017d121084fce29dc97f0))  - (goliatone)
 
 ## <!-- 29 -->👷 CI/CD
 
